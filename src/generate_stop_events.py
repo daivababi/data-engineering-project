@@ -3,30 +3,24 @@
 """Derive confirmed stop-arrival facts from cleaned Ridango vehicle observations."""
 
 from __future__ import annotations
-
 import logging
 import os
 import time
 from pathlib import Path
-
 import psycopg2
-
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_DB = os.environ["POSTGRES_DB"]
 POSTGRES_USER = os.environ["POSTGRES_USER"]
 POSTGRES_PASSWORD = os.environ["POSTGRES_PASSWORD"]
-FACT_GENERATOR_INTERVAL_SECONDS = float(
-    os.getenv("FACT_GENERATOR_INTERVAL_SECONDS", "10")
-)
+FACT_GENERATOR_INTERVAL_SECONDS = float(os.getenv("FACT_GENERATOR_INTERVAL_SECONDS", "10"))
 FACT_GENERATOR_BATCH_SIZE = int(os.getenv("FACT_GENERATOR_BATCH_SIZE", "500"))
 STOP_RADIUS_METERS = float(os.getenv("STOP_RADIUS_METERS", "25"))
 DDL_PATH = Path("/docker-entrypoint-initdb.d/05_create_observed_stop_arrivals.sql")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
-
 
 def postgres_connection():
     return psycopg2.connect(
@@ -69,7 +63,7 @@ def unprocessed_observations(connection):
                 observation.source_item_index
             LIMIT %s
             """,
-            (FACT_GENERATOR_BATCH_SIZE,),
+            (FACT_GENERATOR_BATCH_SIZE,)
         )
         observations = cursor.fetchall()
 
@@ -92,7 +86,7 @@ def service_is_active(cursor, gtfs_trip_id, service_date) -> bool:
               AND service.service_date = %s
         )
         """,
-        (gtfs_trip_id, service_date),
+        (gtfs_trip_id, service_date)
     )
     return cursor.fetchone()[0]
 
