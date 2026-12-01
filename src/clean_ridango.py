@@ -49,7 +49,7 @@ def ensure_observation_table(connection) -> None:
 
 
 def wait_for_trip_dimension(connection) -> None:
-    logger.info("Waiting for populated gold.dim_trip before cleaning poll events")
+    logger.info("Waiting for populated silver.silver_trips before cleaning poll events")
     while True:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -57,8 +57,8 @@ def wait_for_trip_dimension(connection) -> None:
                 SELECT EXISTS (
                     SELECT 1
                     FROM information_schema.columns
-                    WHERE table_schema = 'gold'
-                      AND table_name = 'dim_trip'
+                    WHERE table_schema = 'silver'
+                      AND table_name = 'silver_trips'
                       AND column_name = 'trip_id'
                 )
                 """
@@ -67,7 +67,7 @@ def wait_for_trip_dimension(connection) -> None:
             has_trips = False
             if has_trip_id:
                 try:
-                    cursor.execute("SELECT EXISTS (SELECT 1 FROM gold.dim_trip)")
+                    cursor.execute("SELECT EXISTS (SELECT 1 FROM silver.silver_trips)")
                     has_trips = cursor.fetchone()[0]
                 except psycopg2.errors.UndefinedTable:
                     connection.rollback()
@@ -158,7 +158,7 @@ def trip_match_count(cursor, gtfs_trip_id: str | None) -> int:
     if gtfs_trip_id is None:
         return 0
     cursor.execute(
-        "SELECT COUNT(*) FROM gold.dim_trip WHERE trip_id = %s", (gtfs_trip_id,)
+        "SELECT COUNT(*) FROM silver.silver_trips WHERE trip_id = %s", (gtfs_trip_id,)
     )
     return cursor.fetchone()[0]
 

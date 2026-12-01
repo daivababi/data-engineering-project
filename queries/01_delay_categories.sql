@@ -1,6 +1,6 @@
 -- Business Question 1:
 -- What percentage of arrivals to a stop are either on time (up to 1 min delay),
---  moderately delayed (2-5 min) or severely delayed (6+ min)?
+-- moderately delayed (2-5 min) or severely delayed (6+ min)?
 
 WITH totals AS (
     SELECT
