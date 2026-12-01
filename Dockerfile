@@ -17,4 +17,4 @@ COPY data/raw/ /app/data/raw/
 COPY ddl/01_create_dim_tables.sql /docker-entrypoint-initdb.d/01_create_dim_tables.sql
 COPY ddl/02_create_fact_table.sql /docker-entrypoint-initdb.d/02_create_fact_table.sql
 COPY ddl/04_create_vehicle_observation.sql /docker-entrypoint-initdb.d/04_create_vehicle_observation.sql
-COPY ddl/05_create_observed_stop_arrivals.sql /docker-entrypoint-initdb.d/05_create_observed_stop_arrivals.sql
+COPY ddl/05_create_observed_stop_arrivals.sql /app/ddl/05_create_observed_stop_arrivals.sql

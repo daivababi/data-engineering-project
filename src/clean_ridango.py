@@ -48,6 +48,35 @@ def ensure_observation_table(connection) -> None:
     connection.commit()
 
 
+def wait_for_trip_dimension(connection) -> None:
+    logger.info("Waiting for populated gold.dim_trip before cleaning poll events")
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'gold'
+                      AND table_name = 'dim_trip'
+                      AND column_name = 'trip_id'
+                )
+                """
+            )
+            has_trip_id = cursor.fetchone()[0]
+            has_trips = False
+            if has_trip_id:
+                try:
+                    cursor.execute("SELECT EXISTS (SELECT 1 FROM gold.dim_trip)")
+                    has_trips = cursor.fetchone()[0]
+                except psycopg2.errors.UndefinedTable:
+                    connection.rollback()
+        connection.commit()
+        if has_trips:
+            return
+        time.sleep(CLEANER_INTERVAL_SECONDS)
+
+
 def latest_cleaned_poll_id(connection) -> str | None:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -227,6 +256,7 @@ def main() -> None:
     connection = postgres_connection()
     try:
         ensure_observation_table(connection)
+        wait_for_trip_dimension(connection)
         logger.info("Starting Ridango cleaner; interval=%s seconds", CLEANER_INTERVAL_SECONDS)
         while True:
             try:
