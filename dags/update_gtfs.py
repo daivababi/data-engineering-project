@@ -158,6 +158,43 @@ def update_gtfs():
         print(list(version_dir.glob("*")))
         return version_info
 
+    @task
+    def wait_for_observed_arrivals_table():
+        import os
+        import time
+
+        import psycopg2
+
+        deadline = time.monotonic() + 300
+        while True:
+            connection = psycopg2.connect(
+                host=os.environ["POSTGRES_HOST"],
+                port=os.getenv("POSTGRES_PORT", "5432"),
+                dbname=os.environ["POSTGRES_DB"],
+                user=os.environ["POSTGRES_USER"],
+                password=os.environ["POSTGRES_PASSWORD"],
+                connect_timeout=5,
+            )
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT to_regclass('silver.observed_stop_arrival') IS NOT NULL"
+                    )
+                    ready = cursor.fetchone()[0]
+            finally:
+                connection.close()
+
+            if ready:
+                return
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "Timed out waiting for silver.observed_stop_arrival; "
+                    "check ridango-fact-generator logs"
+                )
+            time.sleep(min(5, remaining))
+
     check = check_source()
     changed = check_if_changed(check)
     download = download_and_extract_gtfs(changed)
@@ -182,11 +219,26 @@ def update_gtfs():
         wait_for_completion=True
     )
     
-    dbt_build = BashOperator(
-        task_id="dbt_build",
-        bash_command="cd /dbt && dbt build"
+
+    dbt_build_silver = BashOperator(
+        task_id="dbt_build_silver",
+        bash_command="mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target --select path:models/silver"
     )
 
-    check >> changed >> download >> trigger_gtfs >> trigger_stops >> dbt_build
+    dbt_snapshot = BashOperator(
+        task_id="dbt_snapshot",
+        bash_command="cd /dbt && dbt snapshot --log-path /tmp/dbt_logs --target-path /tmp/dbt_target --select dim_stop_snapshot",
+    )
+
+    wait_for_observed_arrivals = wait_for_observed_arrivals_table()
+
+    dbt_build_gold = BashOperator(
+        task_id="dbt_build_gold",
+        bash_command="cd /dbt && dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target --select path:models/gold",
+    )
+
+    check >> changed >> download >> trigger_gtfs >> trigger_stops
+    trigger_stops >> dbt_build_silver >> dbt_snapshot
+    dbt_snapshot >> wait_for_observed_arrivals >> dbt_build_gold
 
 update_gtfs()

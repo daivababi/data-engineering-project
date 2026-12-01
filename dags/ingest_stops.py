@@ -29,7 +29,7 @@ def is_in_estonia(lat: float, lon: float) -> bool:
     catchup=False,
     params={
         "file_path": Param(STOPS_FILE, type="string"),
-        "file_version": Param("v1", type="string"),
+        "file_version": Param("manual", type="string"),
     },
     default_args={"retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["bronze", "stops"],

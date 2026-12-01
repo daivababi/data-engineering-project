@@ -17,7 +17,14 @@ POSTGRES_PASSWORD = os.environ["POSTGRES_PASSWORD"]
 FACT_GENERATOR_INTERVAL_SECONDS = float(os.getenv("FACT_GENERATOR_INTERVAL_SECONDS", "10"))
 FACT_GENERATOR_BATCH_SIZE = int(os.getenv("FACT_GENERATOR_BATCH_SIZE", "500"))
 STOP_RADIUS_METERS = float(os.getenv("STOP_RADIUS_METERS", "25"))
-DDL_PATH = Path("/docker-entrypoint-initdb.d/05_create_observed_stop_arrivals.sql")
+DDL_PATH = Path("/app/ddl/05_create_observed_stop_arrivals.sql")
+REQUIRED_SILVER_RELATIONS = (
+    "silver.silver_trips",
+    "silver.silver_routes",
+    "silver.silver_stops",
+    "silver.silver_stop_times",
+    "silver.silver_service_dates",
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -37,6 +44,21 @@ def ensure_fact_tables(connection) -> None:
     with DDL_PATH.open(encoding="utf-8") as ddl_file, connection.cursor() as cursor:
         cursor.execute(ddl_file.read())
     connection.commit()
+
+
+def wait_for_silver_models(connection) -> None:
+    logger.info("Waiting for Silver GTFS models before creating observed-arrival tables")
+    while True:
+        checks = ", ".join(
+            "to_regclass(%s) IS NOT NULL" for _ in REQUIRED_SILVER_RELATIONS
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT {checks}", REQUIRED_SILVER_RELATIONS)
+            ready = all(cursor.fetchone())
+        connection.commit()
+        if ready:
+            return
+        time.sleep(FACT_GENERATOR_INTERVAL_SECONDS)
 
 
 def unprocessed_observations(connection):
@@ -271,6 +293,7 @@ def main() -> None:
 
     connection = postgres_connection()
     try:
+        wait_for_silver_models(connection)
         ensure_fact_tables(connection)
         logger.info(
             "Starting stop-event generator; interval=%s seconds, radius=%s metres",

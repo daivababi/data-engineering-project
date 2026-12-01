@@ -2,49 +2,52 @@
 
 **Group 18** — Data Architecture & Modeling
 
-## Current GTFS/dbt pipeline
+## GTFS and dbt pipeline
 
-The `update_gtfs` Airflow DAG downloads a GTFS feed, assigns a content-based
-version, and passes the same version and feed path to `ingest_gtfs` and
-`ingest_stops`. Bronze keeps rows for different `file_version` values; reloading
-the same version replaces or upserts that version's rows without removing other
-versions. For manual ingestion, `ingest_gtfs` reads `.txt` files from `data/raw`
-by default, while `ingest_stops` loads `stops.txt` separately.
+When the feed changes, the `update_gtfs` Airflow DAG downloads it, assigns a
+content-based version, and passes the version and feed path to `ingest_gtfs`
+and `ingest_stops`. After both ingestion DAGs succeed, it builds and tests the
+Silver models, runs the stop snapshot, waits up to five minutes for the
+Ridango fact-generator to create `silver.observed_stop_arrival`, and builds
+Gold. Bronze keeps rows for different `file_version` values. Loading the same
+version again replaces or updates only that version's rows; other versions
+remain. See [Manual GTFS ingestion](#manual-gtfs-ingestion) if you run the
+ingestion DAGs directly.
 
-The version-aware Silver timetable models use the version with the latest
+The Silver timetable models select the version with the latest
 `bronze.raw_stops.loaded_at` as current and retain `file_version` for lineage.
-This assumes the orchestrated feed load completes the stops ingestion after
-the other GTFS tables. Rebuild and test these models with:
+This relies on `update_gtfs` completing stops ingestion after the other GTFS
+tables. When ingesting manually, build and test Silver after both Bronze
+ingestion DAGs succeed:
 
 ```bash
 docker compose exec dbt dbt build --select path:models/silver
 ```
 
-Schedule stop IDs missing from the current Bronze stops feed fail a dbt test.
-`silver_stops` retains active Tartu stops and active stops outside Tartu that
-are referenced by the current timetable, including the 55 stops identified
-above. Scheduled stops that still cannot join to a Silver stop are reported by
-a warning test.
+`silver_stops` includes active stops in Tartu and active stops outside Tartu
+that are referenced by the current timetable. A dbt test checks that scheduled
+stop IDs exist in the current Bronze feed. A separate warning test checks for
+scheduled stops that cannot be matched to Silver. This test reports a warning
+without storing failing rows or creating an audit table.
 
-`dim_trip` has one row per GTFS `trip_id` and stores trip-level details such
-as route, service, direction, and headsign. Scheduled stop times are held in
-`silver.silver_scheduled_arrivals`. The persistent Ridango services write
-inferred stop events to `silver.observed_stop_arrival`; this is staging data
-for the final dbt-managed analytical fact table.
+`gold.dim_trip` has one row per GTFS `trip_id` and stores trip details such as
+route, service, direction, and headsign. Scheduled stop times are held in
+`silver.silver_scheduled_arrivals`.
 
-### GTFS history work status
+The Ridango services turn raw poll events into inferred stop events in
+`silver.observed_stop_arrival`. The dbt model `gold.stop_arrival_stats` is
+built from these observed arrivals, not from the GTFS schedule alone. It can
+therefore be empty until poll events have been collected and processed.
 
-The Silver current-version filtering and `file_version` lineage are implemented
-and tested. SCD2 history is not yet complete. The existing
-`dbt/snapshots/dim_stop_snapshot.sql` remains unchanged; its canonical ownership,
-the entities to track, and the policy for records removed from a later feed
-still need agreement with Daiva. Snapshot execution and the full post-ingestion
-refresh workflow also remain to be finalized. Do not treat stop-history handling
-as complete until those decisions and changes are made.
+### Stop-history status
 
-## Demo Queries
+The normal `update_gtfs` run refreshes this snapshot after building Silver.
+For manual ingestion, run `dbt snapshot --select dim_stop_snapshot` after the
+Silver build.
 
-### 1. What percentage of arrivals to a stop are either on time (up to 1 min delay), moderately delayed (2–5 min) or severely delayed (6+ min)?
+## Demo queries
+
+### 1. What percentage of observed arrivals are on time (up to 1 minute late), moderately delayed (2–5 minutes late), or severely delayed (6+ minutes late)?
 
 ```sql
 WITH totals AS (
@@ -102,7 +105,7 @@ ORDER BY delay_percentage DESC
 LIMIT 20;
 ```
 
-### 4. At what time of the day and day of the week are delays most frequent?
+### 4. At what time of day and on which day of the week are delays most frequent?
 
 ```sql
 SELECT
@@ -152,7 +155,93 @@ GROUP BY EXTRACT(YEAR FROM date), EXTRACT(MONTH FROM date)
 ORDER BY year, month;
 ```
 
-## Repository Structure
+## Data dictionary
+
+This section defines every column in the Gold models and the additional
+calculated columns returned by the demo queries.
+
+### `gold.dim_date`
+
+One row per service date in the GTFS calendar.
+
+| Column | Meaning |
+|---|---|
+| `date_key` | Integer date key in `YYYYMMDD` format. |
+| `full_date` | Calendar date. |
+| `day_of_week` | Weekday name for `full_date`. |
+
+### `gold.dim_stop`
+
+One row per included stop-history version. It contains Tartu stops from the
+stop snapshot.
+
+| Column | Meaning |
+|---|---|
+| `stop_key` | Surrogate key for the snapshot record. |
+| `stop_id` | GTFS stop identifier (natural key). |
+| `stop_name` | GTFS stop name. |
+| `latitude` | Stop latitude in decimal degrees. |
+| `longitude` | Stop longitude in decimal degrees. |
+| `valid_from_date_key` | Date key when this snapshot version became valid. |
+| `valid_to_date_key` | Inclusive last-valid date key; `99991231` indicates the current version. |
+| `is_current` | True when this is the current active snapshot version. |
+
+### `gold.dim_trip`
+
+One row per GTFS trip.
+
+| Column | Meaning |
+|---|---|
+| `trip_key` | Hash key generated from `trip_id`. |
+| `trip_id` | GTFS trip identifier. |
+| `route_id` | GTFS route identifier. |
+| `line_no` | Short route/line name from the GTFS feed. |
+| `route_name` | Long route name from the GTFS feed. |
+| `service_id` | GTFS service identifier used to determine operating dates. |
+| `direction_id` | GTFS direction indicator, when provided. |
+| `trip_headsign` | Destination or direction sign shown for the trip. |
+| `trip_headsign_code` | Feed-provided headsign code. |
+| `trip_short_name` | Optional short name for the trip. |
+| `shape_id` | GTFS shape identifier for the trip's path. |
+| `wheelchair_accessible` | GTFS wheelchair-accessibility value. |
+| `bikes_allowed` | GTFS bicycle-permission value. |
+| `block_id` | GTFS block identifier linking trips operated by the same vehicle. |
+
+### `gold.stop_arrival_stats`
+
+One row per bus line, stop, service date, and scheduled-arrival hour. This
+model summarizes observed Ridango arrivals; GTFS schedule data alone does not
+populate it.
+
+| Column | Meaning |
+|---|---|
+| `line_no` | Bus route number. |
+| `stop_id` | GTFS identifier for the stop. |
+| `stop_name` | Name of the stop associated with the observed arrival. |
+| `date` | Service date of the observed arrival. |
+| `hour_of_day` | Hour of the scheduled arrival, from 0 to 23. |
+| `total_arrivals` | Count of observed arrivals in this line/stop/date/hour group. |
+| `avg_delay_minutes` | Average observed delay in minutes. |
+| `on_time_pct` | Percentage of arrivals with a delay of 0–1 minutes. |
+| `moderate_delay_pct` | Percentage of arrivals delayed by 2–5 minutes. |
+| `severe_delay_pct` | Percentage of arrivals delayed by 6 or more minutes. |
+
+The three percentage columns use a 0–100 scale. The model excludes records
+with negative delays or missing line or stop IDs.
+
+### Additional demo-query columns
+
+These are calculated result columns, not columns stored in the Gold models.
+
+| Column | Meaning |
+|---|---|
+| `delay_severity` | Query 1 category label: `on_time`, `moderate`, or `severe`. |
+| `percentage` | Query 1's overall percentage of arrivals in each `delay_severity` category. |
+| `delay_percentage` | Percentage of arrivals not classified as on time in the selected group; returned by Queries 2–4. |
+| `year` | Calendar year extracted from `date`, returned by Query 5. |
+| `month` | Calendar month number (1–12) extracted from `date`, returned by Query 5. |
+
+## Repository structure
 
 ```text
 .
@@ -165,32 +254,112 @@ ORDER BY year, month;
 ├── dags/                               # Airflow ingestion DAGs
 ├── dbt/models/
 │   ├── silver/                         # Cleaned GTFS models
-│   └── gold/                           # Analytics dimensions
+│   └── gold/                           # Analytics models
+├── ddl/                                # PostgreSQL initialization and staging SQL
+├── src/                                # Ridango polling and event-processing services
+├── scripts/                            # Supporting scripts, including MongoDB seeding
 ├── data/raw/                           # Local GTFS feed files
+├── data/seed/                          # Bundled Ridango sample-poll fixture
 └── docs/                               # Architecture and schema diagrams
 ```
-## Run the pipeline
 
-1. Start the services with `docker compose up -d`.
-2. Trigger the `update_gtfs` DAG in Airflow to ingest the current feed.
-3. Build and test the version-aware Silver models:
+## First-time setup and pipeline run
 
-   ```bash
-   docker compose exec dbt dbt build --select path:models/silver
+### Start services
+
+Requirements: Git, Docker Desktop, and a running Docker engine. From the
+repository folder, create a local environment file and start the services:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env_example .env }
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+```
+
+Edit `.env` for local credentials and ports as needed. It is ignored by Git;
+do not commit it. The example credentials are for local development only.
+
+Open the web interfaces using the ports configured in `.env` (defaults shown):
+
+- Airflow: `http://localhost:8081`; use `AIRFLOW_ADMIN_USER` and
+  `AIRFLOW_ADMIN_PASSWORD`.
+- pgAdmin: `http://localhost:5050`; use `PGADMIN_DEFAULT_EMAIL` and
+  `PGADMIN_DEFAULT_PASSWORD`.
+
+To register PostgreSQL in pgAdmin, create a server and set **Host name/address**
+to `postgres`, **Port** to `5432`, **Maintenance database** to `postgres`, and
+the username/password to `POSTGRES_USER` and `POSTGRES_PASSWORD` from `.env`.
+Because pgAdmin itself runs in Docker, use `postgres` as the host. A database
+client running directly on Windows should use `localhost` and the configured
+`POSTGRES_PORT` (default `5434`). After registering, open the configured
+project database (`POSTGRES_DB`, `project18` by default) before running queries
+in pgAdmin's Query Tool.
+
+### Load and build data
+
+1. In Airflow, trigger the `update_gtfs` DAG. It waits for both GTFS ingestion
+   DAGs, then builds Silver, runs the stop snapshot, waits for the
+   observed-arrival table, and builds Gold. On a first run, the fact-generator
+   must start after Silver exists; the DAG waits up to five minutes for it.
+   If this wait times out, check the service logs and rerun `update_gtfs` after
+   resolving the issue. Do not delete the database merely because a pipeline
+   task failed.
+
+   Check the individual task states in Airflow, not just the overall DAG
+   status. If `download_and_extract_gtfs` and the ingestion tasks are skipped
+   because the feed is unchanged while the PostgreSQL database is new or empty,
+   follow [Manual GTFS ingestion](#manual-gtfs-ingestion) to load the local
+   `data/raw` feed, then build Silver, run the snapshot, and build Gold.
+
+2. To follow the fact-generator startup, run:
+
+   ```powershell
+   docker compose logs -f ridango-fact-generator
    ```
 
-4. Run the five SQL files in `queries/` against the `tartu_bus` database. They
-   query the current dbt-managed `gold.stop_arrival_stats` model.
+   When the logs show `Starting stop-event generator`, press Ctrl+C to stop
+   following the logs. This does not stop the service.
 
-## Load the GTFS feed into Bronze
+3. Run the SQL files in `queries/` against the configured PostgreSQL database.
+   In pgAdmin, open a query file and run it in Query Tool while connected to
+   the project database.
+   The bundled MongoDB seed is imported only if its collection is empty, and
+   the Ridango poller may also collect live events. Events must be processed
+   against the loaded GTFS data to produce observed arrivals. If
+   `silver.observed_stop_arrival` has no processed events,
+   `gold.stop_arrival_stats` will be empty and aggregate queries may return no
+   rows or `NULL` percentages. After new arrivals are processed, refresh Gold:
 
-The `ingest_gtfs` Airflow DAG loads each `.txt` file in `data/raw` except
-`stops.txt` into a `bronze.raw_<filename>` table. Source columns are stored as
-text, with `file_version` and `loaded_at` for version lineage and load tracking.
-It replaces rows only for the run's version; other versions remain. Stops are
-loaded separately by `ingest_stops`.
+   ```powershell
+   docker compose exec dbt dbt build --select path:models/gold
+   ```
 
-For normal updates, trigger `update_gtfs` in Airflow; it coordinates both
-ingestion DAGs. After both succeed, the version-aware Silver models can be
-built with the command above. If a GTFS file is absent, its previous Bronze
-table is not automatically removed.
+Use `docker compose down` to stop the services while retaining their data.
+`docker compose down -v` also deletes their persistent volumes, including
+PostgreSQL, MongoDB, Airflow, and pgAdmin data.
+It does not delete the bind-mounted `data/gtfs_versions` cache. After removing
+the PostgreSQL volume, `update_gtfs` may see that the feed is unchanged and
+skip ingestion, leaving the new database without GTFS data. In that case,
+follow the manual-ingestion recovery above.
+
+## Manual GTFS ingestion
+
+For manual ingestion, trigger the `ingest_gtfs` and `ingest_stops` DAGs
+separately. Without a feed path in the DAG run configuration, `ingest_gtfs`
+reads `.txt` files from `data/raw` and loads all except `stops.txt` into
+`bronze.raw_<filename>` tables. Source columns are stored as text, with
+`file_version` and `loaded_at` for lineage and load tracking. `ingest_stops`
+loads `stops.txt` separately. Both DAGs now default to the version `manual`, so
+their Bronze rows match when run with default settings. If you override the
+version in either DAG, use the same value for both. The normal `update_gtfs`
+DAG passes one content-based version to both ingestion DAGs automatically.
+
+For routine updates, use `update_gtfs`, which coordinates both ingestion DAGs.
+If a GTFS file is absent from an ingestion run, its existing Bronze table is
+not automatically removed.
+
+After running both ingestion DAGs manually, run the Silver build, stop
+snapshot, and Gold build in that order. Before building Gold on a fresh setup,
+wait until the fact-generator logs show `Starting stop-event generator`;
+otherwise its observed-arrival table may not exist yet.
