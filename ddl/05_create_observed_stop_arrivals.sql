@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
     source_item_index   INTEGER NOT NULL,
     device_id           TEXT NOT NULL,
     gtfs_trip_id        TEXT NOT NULL,
+    gtfs_file_version   TEXT,
     line_no             TEXT,
     service_date        DATE NOT NULL,
     stop_id             TEXT NOT NULL,
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
     stop_sequence       INTEGER NOT NULL,
     scheduled_arrival   TIMESTAMPTZ NOT NULL,
     actual_arrival      TIMESTAMPTZ NOT NULL,
+    exact_delay         INTERVAL NOT NULL,
     delay_minutes       INTEGER NOT NULL CHECK (delay_minutes >= 0),
     distance_meters     DOUBLE PRECISION NOT NULL,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -49,6 +51,22 @@ ALTER TABLE silver.observed_stop_arrival
 
 ALTER TABLE silver.observed_stop_arrival
     ADD COLUMN IF NOT EXISTS stop_name TEXT;
+
+ALTER TABLE silver.observed_stop_arrival
+    ADD COLUMN IF NOT EXISTS gtfs_file_version TEXT;
+
+ALTER TABLE silver.observed_stop_arrival
+    ADD COLUMN IF NOT EXISTS exact_delay INTERVAL;
+
+UPDATE silver.observed_stop_arrival
+SET exact_delay = actual_arrival - scheduled_arrival
+WHERE exact_delay IS NULL;
+
+ALTER TABLE silver.observed_stop_arrival
+    ALTER COLUMN exact_delay SET NOT NULL;
+
+COMMENT ON COLUMN silver.observed_stop_arrival.exact_delay IS
+    'Signed actual_arrival minus scheduled_arrival interval at timestamp precision.';
 
 UPDATE silver.observed_stop_arrival AS fact
 SET line_no = route.route_short_name
@@ -78,7 +96,9 @@ ALTER TABLE silver.observed_stop_arrival
     DROP COLUMN IF EXISTS delay_seconds;
 
 CREATE INDEX IF NOT EXISTS ix_observed_stop_arrival_trip_date
-    ON silver.observed_stop_arrival (gtfs_trip_id, service_date, stop_sequence);
+    ON silver.observed_stop_arrival (
+        gtfs_trip_id, gtfs_file_version, service_date, stop_sequence
+    );
 
 CREATE TABLE IF NOT EXISTS silver.stop_event_processing (
     source_poll_id      UUID NOT NULL,

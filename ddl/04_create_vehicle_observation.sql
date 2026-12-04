@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS silver.vehicle_observation (
     service_date        DATE,
     ridango_trip_id     TEXT,
     gtfs_trip_id        TEXT,
+    gtfs_file_version   TEXT,
     route_short_name    TEXT,
     latitude            DOUBLE PRECISION,
     longitude           DOUBLE PRECISION,
@@ -27,6 +28,9 @@ ALTER TABLE silver.vehicle_observation
 ALTER TABLE silver.vehicle_observation
     ADD COLUMN IF NOT EXISTS service_date DATE;
 
+ALTER TABLE silver.vehicle_observation
+    ADD COLUMN IF NOT EXISTS gtfs_file_version TEXT;
+
 COMMENT ON COLUMN silver.vehicle_observation.service_date IS
     'Ridango trip start date; combine with GTFS arrival offsets, which may exceed 24:00:00.';
 
@@ -35,4 +39,8 @@ CREATE INDEX IF NOT EXISTS ix_vehicle_observation_cleaned_at
 
 CREATE INDEX IF NOT EXISTS ix_vehicle_observation_gtfs_trip_id
     ON silver.vehicle_observation (gtfs_trip_id)
+    WHERE is_valid;
+
+CREATE INDEX IF NOT EXISTS ix_vehicle_observation_gtfs_file_version
+    ON silver.vehicle_observation (gtfs_file_version)
     WHERE is_valid;
