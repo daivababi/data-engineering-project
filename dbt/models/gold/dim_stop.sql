@@ -10,6 +10,6 @@ SELECT
         99991231
     ) AS valid_to_date_key,
     dbt_valid_to IS NULL AND is_active AS is_current
-FROM {{ ref('dim_stop_snapshot') }}
+FROM {{ ref('stop_snapshot') }}
 WHERE stop_area = 'Tartu linn'
   AND (is_active OR dbt_valid_to IS NOT NULL)
