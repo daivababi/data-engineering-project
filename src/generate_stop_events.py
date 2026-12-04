@@ -45,6 +45,21 @@ def ensure_fact_tables(connection) -> None:
     connection.commit()
 
 
+def gtfs_file_version_at(cursor, observed_at):
+    cursor.execute(
+        """
+        SELECT file_version
+        FROM bronze.gtfs_feed_run
+        WHERE activated_at <= %s
+        ORDER BY activated_at DESC
+        LIMIT 1
+        """,
+        (observed_at,),
+    )
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
 def unprocessed_observations(connection):
     with connection.cursor() as cursor:
         cursor.execute(
@@ -54,6 +69,7 @@ def unprocessed_observations(connection):
                 observation.source_item_index,
                 observation.device_id,
                 observation.gtfs_trip_id,
+                observation.gtfs_file_version,
                 observation.service_date,
                 observation.observed_at,
                 observation.latitude,
@@ -80,19 +96,21 @@ def unprocessed_observations(connection):
     return observations
 
 
-def service_is_active(cursor, gtfs_trip_id, service_date) -> bool:
+def service_is_active(cursor, gtfs_trip_id, gtfs_file_version, service_date) -> bool:
     cursor.execute(
         """
         SELECT EXISTS (
             SELECT 1
-            FROM silver.silver_trips AS trip
-            JOIN silver.silver_service_dates AS service
-                ON service.service_id = trip.service_id
+            FROM silver.silver_historical_trips AS trip
+            JOIN silver.silver_historical_service_dates AS service
+                ON service.file_version = trip.file_version
+                AND service.service_id = trip.service_id
             WHERE trip.trip_id = %s
+              AND trip.file_version = %s
               AND service.service_date = %s
         )
         """,
-        (gtfs_trip_id, service_date),
+        (gtfs_trip_id, gtfs_file_version, service_date),
     )
     return cursor.fetchone()[0]
 
@@ -103,6 +121,7 @@ def closest_future_stop(cursor, observation):
         _item_index,
         _device_id,
         gtfs_trip_id,
+        gtfs_file_version,
         service_date,
         observed_at,
         latitude,
@@ -116,6 +135,7 @@ def closest_future_stop(cursor, observation):
             SELECT COALESCE(MAX(stop_sequence), -1) AS stop_sequence
             FROM silver.observed_stop_arrival
             WHERE gtfs_trip_id = %s
+              AND gtfs_file_version = %s
               AND service_date = %s
         ), candidates AS (
             SELECT
@@ -126,19 +146,28 @@ def closest_future_stop(cursor, observation):
                 (%s::date + stop_time.arrival_offset_seconds * interval '1 second')
                     AT TIME ZONE 'Europe/Tallinn' AS scheduled_arrival,
                 6371000 * acos(LEAST(1.0, GREATEST(-1.0,
-                    sin(radians(%s)) * sin(radians(stop.stop_lat))
-                    + cos(radians(%s)) * cos(radians(stop.stop_lat))
-                    * cos(radians(stop.stop_lon) - radians(%s))
+                    sin(radians(%s))
+                        * sin(radians(stop.stop_lat))
+                    + cos(radians(%s))
+                        * cos(radians(stop.stop_lat))
+                    * cos(
+                        radians(stop.stop_lon)
+                        - radians(%s)
+                    )
                 ))) AS distance_meters
-            FROM silver.silver_stop_times AS stop_time
-            JOIN silver.silver_stops AS stop
+            FROM silver.silver_historical_stop_times AS stop_time
+            JOIN silver.silver_historical_stops AS stop
                 ON stop.stop_id = stop_time.stop_id
-            JOIN silver.silver_trips AS trip
+                AND stop.file_version = stop_time.file_version
+            JOIN silver.silver_historical_trips AS trip
                 ON trip.trip_id = stop_time.trip_id
-            LEFT JOIN silver.silver_routes AS route
+                AND trip.file_version = stop_time.file_version
+            LEFT JOIN silver.silver_historical_routes AS route
                 ON route.route_id = trip.route_id
+                AND route.file_version = trip.file_version
             CROSS JOIN last_arrival
-            WHERE stop_time.trip_id = %s
+            WHERE stop_time.file_version = %s
+              AND stop_time.trip_id = %s
               AND stop_time.stop_sequence > last_arrival.stop_sequence
         )
         SELECT stop_id, stop_sequence, line_no, stop_name, scheduled_arrival, distance_meters
@@ -149,11 +178,13 @@ def closest_future_stop(cursor, observation):
         """,
         (
             gtfs_trip_id,
+            gtfs_file_version,
             service_date,
             service_date,
             latitude,
             latitude,
             longitude,
+            gtfs_file_version,
             gtfs_trip_id,
             STOP_RADIUS_METERS,
         ),
@@ -179,6 +210,7 @@ def process_observation(connection, observation) -> str:
         item_index,
         device_id,
         gtfs_trip_id,
+        gtfs_file_version,
         service_date,
         observed_at,
         _latitude,
@@ -192,7 +224,36 @@ def process_observation(connection, observation) -> str:
                 mark_processed(cursor, poll_id, item_index, "invalid_observation")
                 return "invalid_observation"
 
-            if not service_is_active(cursor, gtfs_trip_id, service_date):
+            if not gtfs_file_version:
+                gtfs_file_version = gtfs_file_version_at(cursor, observed_at)
+                if not gtfs_file_version:
+                    mark_processed(cursor, poll_id, item_index, "invalid_observation")
+                    return "invalid_observation"
+                cursor.execute(
+                    """
+                    UPDATE silver.vehicle_observation
+                    SET gtfs_file_version = %s
+                    WHERE source_poll_id = %s
+                      AND source_item_index = %s
+                    """,
+                    (gtfs_file_version, poll_id, item_index),
+                )
+                observation = (
+                    poll_id,
+                    item_index,
+                    device_id,
+                    gtfs_trip_id,
+                    gtfs_file_version,
+                    service_date,
+                    observed_at,
+                    _latitude,
+                    _longitude,
+                    is_valid,
+                )
+
+            if not service_is_active(
+                cursor, gtfs_trip_id, gtfs_file_version, service_date
+            ):
                 mark_processed(cursor, poll_id, item_index, "inactive_service")
                 return "inactive_service"
 
@@ -212,12 +273,14 @@ def process_observation(connection, observation) -> str:
             cursor.execute(
                 """
                 INSERT INTO silver.observed_stop_arrival (
-                    source_poll_id, source_item_index, device_id, gtfs_trip_id, line_no,
+                    source_poll_id, source_item_index, device_id, gtfs_trip_id,
+                    gtfs_file_version, line_no,
                     service_date, stop_id, stop_name, stop_sequence, scheduled_arrival,
-                    actual_arrival, delay_minutes, distance_meters
+                    actual_arrival, exact_delay, delay_minutes, distance_meters
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s - %s,
                     GREATEST(
                         0,
                         FLOOR(EXTRACT(EPOCH FROM (%s - %s)) / 60)::integer
@@ -232,6 +295,7 @@ def process_observation(connection, observation) -> str:
                     item_index,
                     device_id,
                     gtfs_trip_id,
+                    gtfs_file_version,
                     line_no,
                     service_date,
                     stop_id,
@@ -239,6 +303,8 @@ def process_observation(connection, observation) -> str:
                     stop_sequence,
                     scheduled_arrival,
                     observed_at,
+                    observed_at,
+                    scheduled_arrival,
                     observed_at,
                     scheduled_arrival,
                     distance_meters,
