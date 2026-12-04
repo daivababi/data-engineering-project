@@ -27,7 +27,7 @@ services:
       retries: 10
 
   pgadmin:
-    image: elestio/pgadmin:REL-8_10
+    image: dpage/pgadmin4:9.19
     restart: unless-stopped
     env_file:
       - .env
@@ -58,6 +58,8 @@ services:
     restart: unless-stopped
 
   mongo-seed:
+    profiles:
+      - demo
     image: mongo:8.0.34
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-project18}
@@ -75,6 +77,8 @@ services:
     restart: "no"
 
   ridango-poller:
+    profiles:
+      - live
     image: project18-ridango-poller
     build:
       context: .
@@ -86,11 +90,14 @@ services:
       MONGO_COLLECTION: ${MONGO_COLLECTION:-ridango_poll_events}
       POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-15}
     depends_on:
-      mongo-seed:
-        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
     restart: unless-stopped
 
   ridango-cleaner:
+    profiles:
+      - live
+      - demo-processing
     image: project18-ridango-cleaner
     build:
       context: .
@@ -107,13 +114,16 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-project18}
       CLEANER_INTERVAL_SECONDS: ${CLEANER_INTERVAL_SECONDS:-10}
     depends_on:
-      mongo-seed:
-        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
       postgres:
         condition: service_healthy
     restart: unless-stopped
 
   ridango-fact-generator:
+    profiles:
+      - live
+      - demo-processing
     image: project18-ridango-fact-generator
     build:
       context: .

@@ -25,7 +25,7 @@ POSTGRES_DB = os.environ["POSTGRES_DB"]
 POSTGRES_USER = os.environ["POSTGRES_USER"]
 POSTGRES_PASSWORD = os.environ["POSTGRES_PASSWORD"]
 CLEANER_INTERVAL_SECONDS = float(os.getenv("CLEANER_INTERVAL_SECONDS", "10"))
-DDL_PATH = Path("/docker-entrypoint-initdb.d/04_create_vehicle_observation.sql")
+DDL_PATH = Path("/docker-entrypoint-initdb.d/01_create_vehicle_observation.sql")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)

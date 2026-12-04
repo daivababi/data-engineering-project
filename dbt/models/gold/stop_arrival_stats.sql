@@ -11,11 +11,11 @@ WITH observed AS (
         stop_id,
         stop_name,
         service_date,
-        EXTRACT(HOUR FROM scheduled_arrival) AS hour_of_day,
+        EXTRACT(HOUR FROM scheduled_arrival AT TIME ZONE 'Europe/Tallinn') AS hour_of_day,
         delay_minutes,
         scheduled_arrival,
         actual_arrival
-    FROM {{ source('silver', 'observed_stop_arrival') }}
+    FROM {{ ref('fact_stop_arrival') }}
     WHERE delay_minutes >= 0
       AND line_no IS NOT NULL
       AND stop_id IS NOT NULL

@@ -50,6 +50,8 @@ sources:
             description: "GTFS trip identifier."
             tests:
               - not_null
+          - name: gtfs_file_version
+            description: "GTFS feed version used to match the observed arrival."
           - name: delay_minutes
             description: "Delay in minutes."
             tests:

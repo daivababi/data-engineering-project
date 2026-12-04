@@ -1,0 +1,163 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: "One row per service date present in the GTFS calendar or observed arrivals."
+    columns:
+      - name: date_key
+        description: "Integer surrogate key in YYYYMMDD format."
+        tests:
+          - unique
+          - not_null
+      - name: date_day
+        description: "Actual calendar date."
+        tests:
+          - unique
+          - not_null
+      - name: day_of_week
+        description: "ISO day of week from 1 (Monday) through 7 (Sunday)."
+        tests:
+          - accepted_values:
+              values: [1, 2, 3, 4, 5, 6, 7]
+      - name: year
+        description: "Calendar year."
+      - name: quarter
+        description: "Calendar quarter from 1 through 4."
+      - name: month
+        description: "Calendar month from 1 through 12."
+      - name: day_of_month
+        description: "Day number within the month."
+      - name: is_weekday
+        description: "True Monday through Friday and false on Saturday and Sunday."
+
+  - name: dim_stop
+    description: >
+      Versioned stop dimension built from the dbt snapshot. One row per stop
+      and GTFS feed version; valid_from/valid_to preserve observed changes.
+    columns:
+      - name: stop_key
+        description: "Unique snapshot surrogate key for a stop version."
+        tests:
+          - unique
+          - not_null
+      - name: stop_id
+        description: "GTFS stop identifier."
+        tests:
+          - not_null
+      - name: file_version
+        description: "GTFS feed version from which this stop record came."
+        tests:
+          - not_null
+      - name: stop_name
+        description: "Stop name."
+        tests:
+          - not_null
+      - name: stop_lat
+        description: "Stop latitude."
+      - name: stop_lon
+        description: "Stop longitude."
+      - name: stop_area
+        description: "Area or zone associated with the stop."
+      - name: authority
+        description: "Transport authority associated with the stop."
+      - name: valid_from
+        description: "Start of the snapshot validity period."
+      - name: valid_to
+        description: "End of the snapshot validity period; null for the latest row."
+      - name: is_current
+        description: "True when this is the latest snapshot record for the stop."
+
+  - name: dim_trip
+    description: >
+      Versioned trip and route dimension built from the dbt snapshot. One row
+      per trip and GTFS feed version.
+    columns:
+      - name: trip_key
+        description: "Unique snapshot surrogate key for a trip version."
+        tests:
+          - unique
+          - not_null
+      - name: trip_id
+        description: "GTFS trip identifier."
+        tests:
+          - not_null
+      - name: file_version
+        description: "GTFS feed version from which this trip record came."
+        tests:
+          - not_null
+      - name: route_id
+        description: "GTFS route identifier."
+      - name: route_short_name
+        description: "Short public route name or line number."
+      - name: route_long_name
+        description: "Long public route name."
+      - name: service_id
+        description: "GTFS service calendar identifier."
+      - name: direction_id
+        description: "GTFS trip direction."
+      - name: trip_headsign
+        description: "Destination or headsign shown for the trip."
+      - name: valid_from
+        description: "Start of the snapshot validity period."
+      - name: valid_to
+        description: "End of the snapshot validity period; null for the latest row."
+      - name: is_current
+        description: "True when this is the latest snapshot record for the trip."
+
+  - name: fact_stop_arrival
+    description: >
+      Observed bus stop arrivals, at one row per arrival_id. Each event is
+      linked to its service date, stop, and trip/route dimensions.
+    columns:
+      - name: arrival_id
+        description: "Unique identifier for the observed stop-arrival event."
+        tests:
+          - unique
+          - not_null
+      - name: date_key
+        description: "Foreign key to the date dimension."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: stop_key
+        description: "Foreign key to the stop dimension."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_stop')
+              field: stop_key
+      - name: trip_key
+        description: "Foreign key to the trip dimension."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_trip')
+              field: trip_key
+      - name: delay_minutes
+        description: "Arrival delay in minutes; actual arrival minus scheduled arrival."
+        tests:
+          - not_null
+      - name: gtfs_file_version
+        description: "GTFS feed version used to match this arrival to dimensions."
+      - name: gtfs_trip_id
+        description: "GTFS trip identifier from the observed arrival."
+      - name: stop_id
+        description: "GTFS stop identifier from the observed arrival."
+      - name: stop_name
+        description: "Stop name resolved from the stop dimension."
+      - name: line_no
+        description: "Route short name or observed line-number fallback."
+      - name: service_date
+        description: "Service date of the arrival."
+      - name: stop_sequence
+        description: "Position of the stop within the trip sequence."
+      - name: scheduled_arrival
+        description: "Scheduled arrival timestamp."
+      - name: actual_arrival
+        description: "Observed arrival timestamp."
+      - name: distance_meters
+        description: "Observed distance from the stop in metres."
+      - name: is_legacy_mapping
+        description: "True when an arrival was mapped to the latest dimensions because it has no feed version."

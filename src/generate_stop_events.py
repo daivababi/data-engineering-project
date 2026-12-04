@@ -17,7 +17,7 @@ POSTGRES_PASSWORD = os.environ["POSTGRES_PASSWORD"]
 FACT_GENERATOR_INTERVAL_SECONDS = float(os.getenv("FACT_GENERATOR_INTERVAL_SECONDS", "10"))
 FACT_GENERATOR_BATCH_SIZE = int(os.getenv("FACT_GENERATOR_BATCH_SIZE", "500"))
 STOP_RADIUS_METERS = float(os.getenv("STOP_RADIUS_METERS", "25"))
-DDL_PATH = Path("/app/ddl/05_create_observed_stop_arrivals.sql")
+DDL_PATH = Path("/app/ddl/02_create_observed_stop_arrivals.sql")
 REQUIRED_SILVER_RELATIONS = (
     "silver.silver_trips",
     "silver.silver_routes",
@@ -104,6 +104,7 @@ def service_is_active(cursor, gtfs_trip_id, service_date) -> bool:
             FROM silver.silver_trips AS trip
             JOIN silver.silver_service_dates AS service
                 ON service.service_id = trip.service_id
+                AND service.file_version = trip.file_version
             WHERE trip.trip_id = %s
               AND service.service_date = %s
         )
@@ -135,6 +136,7 @@ def closest_future_stop(cursor, observation):
               AND service_date = %s
         ), candidates AS (
             SELECT
+                stop_time.file_version,
                 stop_time.stop_id,
                 stop_time.stop_sequence,
                 route.route_short_name AS line_no,
@@ -149,15 +151,19 @@ def closest_future_stop(cursor, observation):
             FROM silver.silver_stop_times AS stop_time
             JOIN silver.silver_stops AS stop
                 ON stop.stop_id = stop_time.stop_id
+                AND stop.file_version = stop_time.file_version
             JOIN silver.silver_trips AS trip
                 ON trip.trip_id = stop_time.trip_id
+                AND trip.file_version = stop_time.file_version
             LEFT JOIN silver.silver_routes AS route
                 ON route.route_id = trip.route_id
+                AND route.file_version = trip.file_version
             CROSS JOIN last_arrival
             WHERE stop_time.trip_id = %s
               AND stop_time.stop_sequence > last_arrival.stop_sequence
         )
-        SELECT stop_id, stop_sequence, line_no, stop_name, scheduled_arrival, distance_meters
+        SELECT file_version, stop_id, stop_sequence, line_no, stop_name,
+            scheduled_arrival, distance_meters
         FROM candidates
         WHERE distance_meters <= %s
         ORDER BY distance_meters, stop_sequence
@@ -218,6 +224,7 @@ def process_observation(connection, observation) -> str:
                 return "no_stop_within_radius"
 
             (
+                gtfs_file_version,
                 stop_id,
                 stop_sequence,
                 line_no,
@@ -228,12 +235,13 @@ def process_observation(connection, observation) -> str:
             cursor.execute(
                 """
                 INSERT INTO silver.observed_stop_arrival (
-                    source_poll_id, source_item_index, device_id, gtfs_trip_id, line_no,
-                    service_date, stop_id, stop_name, stop_sequence, scheduled_arrival,
-                    actual_arrival, delay_minutes, distance_meters
+                    source_poll_id, source_item_index, device_id, gtfs_trip_id,
+                    gtfs_file_version, line_no, service_date, stop_id, stop_name,
+                    stop_sequence, scheduled_arrival, actual_arrival, delay_minutes,
+                    distance_meters
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     GREATEST(
                         0,
                         FLOOR(EXTRACT(EPOCH FROM (%s - %s)) / 60)::integer
@@ -248,6 +256,7 @@ def process_observation(connection, observation) -> str:
                     item_index,
                     device_id,
                     gtfs_trip_id,
+                    gtfs_file_version,
                     line_no,
                     service_date,
                     stop_id,

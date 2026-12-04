@@ -2,8 +2,8 @@ models:
   - name: stop_arrival_stats
     description: >
       Aggregated stop arrival statistics for the dashboard.
-      Grain: one row per line + stop + date.
-      Built from the fact table silver.observed_stop_arrival.
+      Grain: one row per line + stop + service date + scheduled-arrival hour.
+      Derived from the Gold event-level fact table.
     columns:
       - name: line_no
         description: "Bus line number."
@@ -13,6 +13,8 @@ models:
         description: "Stop identifier."
         tests:
           - not_null
+      - name: stop_name
+        description: "Name of the stop associated with the observed arrival."
       - name: date
         description: "Service date."
         tests:
@@ -27,6 +29,10 @@ models:
           - not_null
       - name: on_time_pct
         description: "Percentage of arrivals on time (≤1 min delay)."
+        tests:
+          - not_null
+      - name: moderate_delay_pct
+        description: "Percentage of arrivals delayed by 2–5 minutes."
         tests:
           - not_null
       - name: severe_delay_pct

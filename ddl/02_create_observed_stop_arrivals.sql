@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
     source_item_index   INTEGER NOT NULL,
     device_id           TEXT NOT NULL,
     gtfs_trip_id        TEXT NOT NULL,
+    gtfs_file_version   TEXT,
     line_no             TEXT,
     service_date        DATE NOT NULL,
     stop_id             TEXT NOT NULL,
@@ -43,6 +44,9 @@ CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
 
 ALTER TABLE silver.observed_stop_arrival
     ADD COLUMN IF NOT EXISTS delay_minutes INTEGER;
+
+ALTER TABLE silver.observed_stop_arrival
+    ADD COLUMN IF NOT EXISTS gtfs_file_version TEXT;
 
 ALTER TABLE silver.observed_stop_arrival
     ADD COLUMN IF NOT EXISTS line_no TEXT;

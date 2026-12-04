@@ -10,6 +10,5 @@ SELECT
     ) AS delay_percentage
 FROM gold.stop_arrival_stats
 GROUP BY stop_name
-HAVING SUM(total_arrivals) > 20
 ORDER BY delay_percentage DESC
 LIMIT 20;
