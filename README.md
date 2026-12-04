@@ -27,22 +27,36 @@ Start and rebuild the stack:
 docker compose up -d --build
 ```
 
-Open:
+### MongoDB
 
-- Mongo Express: <http://localhost:8082> — `admin` / `pass`
-- Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`
-- pgAdmin: <http://localhost:5050> — `admin@project18.com` / `project18`
+Open Mongo Express: <http://localhost:8082> — `admin` / `pass`.
 
-In Mongo Express, open `tartu_bus` → `ridango_poll_events` and refresh the
-collection. Its document count should increase about every 15 seconds. New
-events can have `success`, `empty`, `error`, or `api_error` status; all are
-intentionally stored.
+Open `tartu_bus` → `ridango_poll_events` and refresh the collection. Its
+document count should increase about every 15 seconds. New events can have
+`success`, `empty`, `error`, or `api_error` status; all are intentionally
+stored.
 
-Open Airflow, trigger `update_gtfs`, and wait for every task to succeed or skip.
+### Airflow
 
-Then trigger `build_stop_arrival_stats`. It will also trigger automatically every 5 minutes.
+Open Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`.
 
-In pgAdmin, run:
+Trigger `update_gtfs` and wait for every task to succeed or skip. Then trigger
+`build_stop_arrival_stats` and make sure it succeeds; it also runs automatically every 5 minutes.
+
+### pgAdmin
+
+Open pgAdmin: <http://localhost:5050> — `admin@project18.com` / `project18`.
+
+Register the project database:
+
+1. Right-click **Servers** → **Register** → **Server**.
+2. On **General**, set any name, for example `Tartu bus project`.
+3. On **Connection**, enter host `postgres`, port `5432`, maintenance database
+   `project18`, username `project18`, and password `project18`.
+4. Save, expand the new server, select the `project18` database, and open
+   **Tools** → **Query Tool**.
+
+Run the following in Query Tool:
 
 ```sql
 SELECT 'vehicle_observation' AS table_name, COUNT(*) AS row_count
@@ -58,19 +72,23 @@ SELECT 'trip_stop_schedule_snapshot', COUNT(*)
 FROM silver.trip_stop_schedule_snapshot;
 ```
 
-All row counts should be greater than zero. Then inspect the reporting mart:
+All row counts should be greater than zero.
+
+Also make sure the reporting mart contains data with the following command:
 
 ```sql
 SELECT * FROM gold.stop_arrival_stats LIMIT 20;
 ```
 
-Finally, run all dbt models and tests:
+### dbt
+
+Run all dbt models and tests:
 
 ```bash
 docker compose exec dbt dbt build
 ```
 
-Expected result: all selected models and tests pass.
+Expected result: all 112 selected models and tests pass.
 
 ## Business queries
 
