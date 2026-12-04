@@ -40,7 +40,9 @@ stored.
 
 Open Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`.
 
-Trigger `update_gtfs` and wait for every task to succeed or skip. Then trigger
+Unpause and trigger `update_gtfs` and wait for every task to succeed or skip.
+
+Then unpause and trigger
 `build_stop_arrival_stats` and make sure it succeeds; it also runs automatically every 5 minutes.
 
 ### pgAdmin
