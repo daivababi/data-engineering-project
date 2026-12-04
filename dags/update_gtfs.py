@@ -4,7 +4,9 @@ from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from datetime import datetime
 from airflow.exceptions import AirflowSkipException
 from pathlib import Path
+import os
 import requests
+import psycopg2
 import zipfile
 import json
 import hashlib
@@ -20,6 +22,16 @@ CURRENT_VERSION_FILE = GTFS_VERSIONS_DIR / "current_gtfs.json"
 ZIP_PATH = Path("/tmp/tartu_gtfs.zip")
 
 
+def db_connection():
+    return psycopg2.connect(
+        host=os.environ["GTFS_DB_HOST"],
+        port=os.environ["GTFS_DB_PORT"],
+        dbname=os.environ["GTFS_DB_NAME"],
+        user=os.environ["GTFS_DB_USER"],
+        password=os.environ["GTFS_DB_PASSWORD"],
+    )
+
+
 
 @dag(
     dag_id="update_gtfs",
@@ -29,6 +41,52 @@ ZIP_PATH = Path("/tmp/tartu_gtfs.zip")
     tags=["gtfs"],
 )
 def update_gtfs():
+
+    @task
+    def ensure_feed_run_schema():
+        """Create the GTFS version ledger and bootstrap pre-ledger data once."""
+        with db_connection() as connection, connection.cursor() as cursor:
+            cursor.execute("CREATE SCHEMA IF NOT EXISTS bronze")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS bronze.gtfs_feed_run (
+                    file_version TEXT PRIMARY KEY,
+                    downloaded_at TIMESTAMPTZ NOT NULL,
+                    source_url TEXT NOT NULL,
+                    last_modified TEXT,
+                    source_type TEXT NOT NULL,
+                    source_path TEXT NOT NULL,
+                    is_current BOOLEAN NOT NULL DEFAULT FALSE,
+                    activated_at TIMESTAMPTZ
+                )
+            """)
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS gtfs_feed_run_one_current "
+                "ON bronze.gtfs_feed_run (is_current) WHERE is_current"
+            )
+            cursor.execute("""
+                UPDATE bronze.gtfs_feed_run
+                SET activated_at = '-infinity'::timestamptz
+                WHERE source_type = 'legacy_bootstrap'
+            """)
+            cursor.execute("SELECT COUNT(*) FROM bronze.gtfs_feed_run")
+            has_feed_runs = cursor.fetchone()[0] > 0
+
+            if not has_feed_runs and CURRENT_VERSION_FILE.exists():
+                version_info = json.loads(CURRENT_VERSION_FILE.read_text())
+                version = version_info.get("version")
+                path = version_info.get("path")
+                if isinstance(version, str) and isinstance(path, str):
+                    cursor.execute("""
+                        INSERT INTO bronze.gtfs_feed_run (
+                            file_version, downloaded_at, source_url, source_type,
+                            source_path, is_current, activated_at
+                        )
+                        VALUES (
+                            %s, now(), %s, 'legacy_bootstrap', %s, TRUE,
+                            '-infinity'::timestamptz
+                        )
+                    """, (version, GTFS_URL, path))
+                    print(f"Bootstrapped existing GTFS version {version}")
 
     @task
     def check_source():
@@ -158,9 +216,55 @@ def update_gtfs():
         print(list(version_dir.glob("*")))
         return version_info
 
+    @task
+    def record_downloaded_version(version_info):
+        metadata = json.loads(
+            (Path(version_info["path"]) / "metadata.json").read_text()
+        )
+        with db_connection() as connection, connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO bronze.gtfs_feed_run (
+                    file_version, downloaded_at, source_url, last_modified,
+                    source_type, source_path
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (file_version) DO UPDATE SET
+                    downloaded_at = EXCLUDED.downloaded_at,
+                    source_url = EXCLUDED.source_url,
+                    last_modified = EXCLUDED.last_modified,
+                    source_type = EXCLUDED.source_type,
+                    source_path = EXCLUDED.source_path
+            """, (
+                metadata["version"],
+                metadata["downloaded_at"],
+                metadata["source_url"],
+                metadata["last_modified"],
+                metadata["source_type"],
+                version_info["path"],
+            ))
+
+    @task
+    def activate_version(version_info):
+        with db_connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE bronze.gtfs_feed_run SET is_current = FALSE "
+                "WHERE is_current"
+            )
+            cursor.execute("""
+                UPDATE bronze.gtfs_feed_run
+                SET is_current = TRUE, activated_at = now()
+                WHERE file_version = %s
+            """, (version_info["version"],))
+            if cursor.rowcount != 1:
+                raise ValueError(
+                    f"Cannot activate unrecorded GTFS version {version_info['version']}"
+                )
+
+    schema = ensure_feed_run_schema()
     check = check_source()
     changed = check_if_changed(check)
     download = download_and_extract_gtfs(changed)
+    recorded_version = record_downloaded_version(download)
 
     trigger_gtfs = TriggerDagRunOperator(
         task_id="trigger_ingest_gtfs",
@@ -182,11 +286,44 @@ def update_gtfs():
         wait_for_completion=True,
     )
     
-    dbt_build = BashOperator(
-        task_id="dbt_build",
-        bash_command="mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && dbt run --log-path /tmp/dbt_logs --target-path /tmp/dbt_target --select stop_arrival_stats",
+    dbt_build_historical_silver = BashOperator(
+        task_id="dbt_build_historical_silver",
+        bash_command=(
+            "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
+            "dbt run --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
+            "--select +silver_historical_stops +silver_historical_trips "
+            "+silver_historical_routes +silver_historical_service_dates"
+        ),
     )
 
-    check >> changed >> download >> trigger_gtfs >> trigger_stops >> dbt_build
+    dbt_prepare_snapshot_sources = BashOperator(
+        task_id="dbt_prepare_snapshot_sources",
+        bash_command=(
+            "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
+            "dbt run --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
+            "--select path:models/silver"
+        ),
+    )
+
+    dbt_snapshot = BashOperator(
+        task_id="dbt_snapshot",
+        bash_command=(
+            "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
+            "dbt snapshot --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
+            "--select stop_snapshot trip_stop_schedule_snapshot"
+        ),
+    )
+
+    dbt_build = BashOperator(
+        task_id="dbt_build",
+        bash_command=(
+            "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
+            "dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
+            "--select dim_date dim_stop dim_trip"
+        ),
+    )
+
+    activated_version = activate_version(download)
+    schema >> check >> changed >> download >> recorded_version >> trigger_gtfs >> trigger_stops >> dbt_build_historical_silver >> activated_version >> dbt_prepare_snapshot_sources >> dbt_snapshot >> dbt_build
 
 update_gtfs()

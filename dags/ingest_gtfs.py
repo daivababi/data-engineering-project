@@ -14,6 +14,14 @@ GTFS_DIR = Path(
     os.getenv("GTFS_DIR", "/opt/airflow/data/raw")
 )
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+INGESTED_GTFS_FILES = {
+    "calendar.txt",
+    "calendar_dates.txt",
+    "routes.txt",
+    "shapes.txt",
+    "stop_times.txt",
+    "trips.txt",
+}
 
 
 @dag(
@@ -38,7 +46,10 @@ def ingest_gtfs():
         else:
             gtfs_dir = GTFS_DIR
 
-        files = sorted(path for path in gtfs_dir.glob("*.txt") if path.name != "stops.txt")
+        files = sorted(
+            path for path in gtfs_dir.glob("*.txt")
+            if path.name in INGESTED_GTFS_FILES
+        )
         if not files:
             raise FileNotFoundError(f"No GTFS .txt files found in {gtfs_dir}")
 
@@ -91,6 +102,18 @@ def ingest_gtfs():
                         sql.SQL(
                             "ALTER TABLE {} ADD COLUMN IF NOT EXISTS "
                             "file_version TEXT"
+                        ).format(table)
+                    )
+                    cur.execute(
+                        sql.SQL(
+                            "UPDATE {} SET file_version = %s "
+                            "WHERE file_version IS NULL"
+                        ).format(table),
+                        ("legacy_pre_versioning",),
+                    )
+                    cur.execute(
+                        sql.SQL(
+                            "ALTER TABLE {} ALTER COLUMN file_version SET NOT NULL"
                         ).format(table)
                     )
                     cur.execute(
