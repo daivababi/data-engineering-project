@@ -2,7 +2,7 @@ models:
   - name: stop_arrival_stats
     description: >
       Aggregated stop arrival statistics for the dashboard.
-      Grain: one row per line + stop + date.
+      Grain: one row per line + stop + service date + scheduled hour.
       Built from the fact table silver.observed_stop_arrival.
     columns:
       - name: line_no
@@ -18,7 +18,23 @@ models:
         tests:
           - not_null
       - name: total_arrivals
-        description: "Total number of arrivals for the line + stop on that day."
+        description: "Total number of arrivals in the mart grain."
+        tests:
+          - not_null
+      - name: total_delay_minutes
+        description: "Sum of non-negative floored delay minutes in the mart grain."
+        tests:
+          - not_null
+      - name: on_time_arrivals
+        description: "Arrival count with delay of at most one minute."
+        tests:
+          - not_null
+      - name: moderate_delay_arrivals
+        description: "Arrival count with delay from two through five minutes."
+        tests:
+          - not_null
+      - name: severe_delay_arrivals
+        description: "Arrival count with delay of at least six minutes."
         tests:
           - not_null
       - name: avg_delay_minutes
@@ -34,7 +50,7 @@ models:
         tests:
           - not_null
       - name: hour_of_day
-        description: "Hour of the day (0–23) when the arrival occurred."
+        description: "Scheduled service hour (0–23)."
         tests:
           - not_null
           - accepted_values:

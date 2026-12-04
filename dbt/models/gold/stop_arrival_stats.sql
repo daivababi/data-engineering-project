@@ -29,6 +29,12 @@ aggregated AS (
         service_date AS date,
         hour_of_day,
         COUNT(*) AS total_arrivals,
+        SUM(delay_minutes)::bigint AS total_delay_minutes,
+        SUM(CASE WHEN delay_minutes <= 1 THEN 1 ELSE 0 END) AS on_time_arrivals,
+        SUM(CASE WHEN delay_minutes BETWEEN 2 AND 5 THEN 1 ELSE 0 END)
+            AS moderate_delay_arrivals,
+        SUM(CASE WHEN delay_minutes >= 6 THEN 1 ELSE 0 END)
+            AS severe_delay_arrivals,
         ROUND(AVG(delay_minutes), 2) AS avg_delay_minutes,
         ROUND(
             100.0 * SUM(CASE WHEN delay_minutes <= 1 THEN 1 ELSE 0 END) / COUNT(*), 2) 
@@ -37,9 +43,7 @@ aggregated AS (
             100.0 * SUM(CASE WHEN delay_minutes BETWEEN 2 AND 5 THEN 1 ELSE 0 END) / COUNT(*), 2) 
             AS moderate_delay_pct,
         ROUND(
-            100.00
-            - ROUND(100.0 * SUM(CASE WHEN delay_minutes <= 1 THEN 1 ELSE 0 END) / COUNT(*), 2)
-            - ROUND(100.0 * SUM(CASE WHEN delay_minutes BETWEEN 2 AND 5 THEN 1 ELSE 0 END) / COUNT(*), 2),2) 
+            100.0 * SUM(CASE WHEN delay_minutes >= 6 THEN 1 ELSE 0 END) / COUNT(*), 2)
             AS severe_delay_pct
     FROM observed
     GROUP BY line_no, stop_id, stop_name, service_date, hour_of_day
