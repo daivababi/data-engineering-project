@@ -68,19 +68,9 @@ ALTER TABLE silver.observed_stop_arrival
 COMMENT ON COLUMN silver.observed_stop_arrival.exact_delay IS
     'Signed actual_arrival minus scheduled_arrival interval at timestamp precision.';
 
-UPDATE silver.observed_stop_arrival AS fact
-SET line_no = route.route_short_name
-FROM silver.silver_trips AS trip
-LEFT JOIN silver.silver_routes AS route
-    ON route.route_id = trip.route_id
-WHERE fact.gtfs_trip_id = trip.trip_id
-  AND fact.line_no IS NULL;
-
-UPDATE silver.observed_stop_arrival AS fact
-SET stop_name = stop.stop_name
-FROM silver.silver_stops AS stop
-WHERE fact.stop_id = stop.stop_id
-  AND fact.stop_name IS NULL;
+-- New rows are populated by generate_stop_events.py. Do not backfill through
+-- current Silver GTFS models here: this DDL runs before the first GTFS/dbt
+-- refresh in a clean environment.
 
 UPDATE silver.observed_stop_arrival
 SET delay_minutes = GREATEST(
