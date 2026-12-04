@@ -2,19 +2,23 @@
 -- At what time of the day and day of the week are delays most frequent?
 
 SELECT
-    d.day_of_week,
-    s.hour_of_day,
-    s.line_no,
-    s.stop_name,
+    CASE EXTRACT(ISODOW FROM s.date)::integer
+        WHEN 1 THEN 'Monday'
+        WHEN 2 THEN 'Tuesday'
+        WHEN 3 THEN 'Wednesday'
+        WHEN 4 THEN 'Thursday'
+        WHEN 5 THEN 'Friday'
+        WHEN 6 THEN 'Saturday'
+        WHEN 7 THEN 'Sunday'
+    END AS day_of_week,
+    s.hour_of_day AS scheduled_hour_of_day,
     SUM(s.total_arrivals) AS total_arrivals,
     ROUND(
-        SUM(s.total_arrivals * (100.0 - s.on_time_pct))
+        100.0 * SUM(s.total_arrivals - s.on_time_arrivals)
             / NULLIF(SUM(s.total_arrivals), 0),
         2
     ) AS delay_percentage
 FROM gold.stop_arrival_stats s
-JOIN gold.dim_date d ON s.date = d.full_date
-GROUP BY d.day_of_week, s.hour_of_day, s.line_no, s.stop_name
-HAVING SUM(s.total_arrivals) > 0
+GROUP BY EXTRACT(ISODOW FROM s.date), s.hour_of_day
 ORDER BY delay_percentage DESC
 LIMIT 20;

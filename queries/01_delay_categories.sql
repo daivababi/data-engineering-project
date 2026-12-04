@@ -5,20 +5,20 @@
 WITH totals AS (
     SELECT
         SUM(total_arrivals) AS grand_total,
-        SUM(total_arrivals * on_time_pct) AS on_time_weighted,
-        SUM(total_arrivals * moderate_delay_pct) AS moderate_weighted,
-        SUM(total_arrivals * severe_delay_pct) AS severe_weighted
+        SUM(on_time_arrivals) AS on_time_arrivals,
+        SUM(moderate_delay_arrivals) AS moderate_delay_arrivals,
+        SUM(severe_delay_arrivals) AS severe_delay_arrivals
     FROM gold.stop_arrival_stats
 )
 SELECT 'on_time' AS delay_severity,
-       ROUND(on_time_weighted / grand_total, 2) AS percentage
+       ROUND(100.0 * on_time_arrivals / grand_total, 2) AS percentage
 FROM totals
 UNION ALL
 SELECT 'moderate',
-       ROUND(moderate_weighted / grand_total, 2)
+       ROUND(100.0 * moderate_delay_arrivals / grand_total, 2)
 FROM totals
 UNION ALL
 SELECT 'severe',
-       ROUND(severe_weighted / grand_total, 2)
+       ROUND(100.0 * severe_delay_arrivals / grand_total, 2)
 FROM totals
 ORDER BY percentage DESC;

@@ -5,7 +5,7 @@ SELECT
     line_no,
     SUM(total_arrivals) AS total_arrivals,
     ROUND(
-        SUM(total_arrivals * (100.0 - on_time_pct)) / SUM(total_arrivals),
+        100.0 * SUM(total_arrivals - on_time_arrivals) / SUM(total_arrivals),
         2
     ) AS delay_percentage
 FROM gold.stop_arrival_stats

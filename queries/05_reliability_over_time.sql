@@ -7,19 +7,19 @@ SELECT
     EXTRACT(MONTH FROM date) AS month,
     SUM(total_arrivals) AS total_arrivals,
     ROUND(
-        SUM(total_arrivals * avg_delay_minutes) / SUM(total_arrivals),
+        SUM(total_delay_minutes)::numeric / SUM(total_arrivals),
         2
     ) AS avg_delay_minutes,
     ROUND(
-        SUM(total_arrivals * on_time_pct) / SUM(total_arrivals),
+        100.0 * SUM(on_time_arrivals) / SUM(total_arrivals),
         2
     ) AS on_time_pct,
     ROUND(
-        SUM(total_arrivals * moderate_delay_pct) / SUM(total_arrivals),
+        100.0 * SUM(moderate_delay_arrivals) / SUM(total_arrivals),
         2
     ) AS moderate_delay_pct,
     ROUND(
-        SUM(total_arrivals * severe_delay_pct) / SUM(total_arrivals),
+        100.0 * SUM(severe_delay_arrivals) / SUM(total_arrivals),
         2
     ) AS severe_delay_pct
 FROM gold.stop_arrival_stats
