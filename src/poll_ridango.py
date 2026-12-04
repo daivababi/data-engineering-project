@@ -18,10 +18,20 @@ from pymongo import MongoClient
 
 
 URL = "wss://api.ridango.com/rt-ws/vehicle-status"
+TARTU_BBOX_MIN_LONGITUDE = float(os.getenv("TARTU_BBOX_MIN_LONGITUDE", "26.4820"))
+TARTU_BBOX_MAX_LONGITUDE = float(os.getenv("TARTU_BBOX_MAX_LONGITUDE", "26.9720"))
+TARTU_BBOX_MIN_LATITUDE = float(os.getenv("TARTU_BBOX_MIN_LATITUDE", "58.2871"))
+TARTU_BBOX_MAX_LATITUDE = float(os.getenv("TARTU_BBOX_MAX_LATITUDE", "58.4751"))
 SUBSCRIPTION = {
     "regionId": 32,
-    "topLeftCoordinates": {"longitude": 26.4820, "latitude": 58.4751},
-    "bottomRightCoordinates": {"longitude": 26.9720, "latitude": 58.2871},
+    "topLeftCoordinates": {
+        "longitude": TARTU_BBOX_MIN_LONGITUDE,
+        "latitude": TARTU_BBOX_MAX_LATITUDE,
+    },
+    "bottomRightCoordinates": {
+        "longitude": TARTU_BBOX_MAX_LONGITUDE,
+        "latitude": TARTU_BBOX_MIN_LATITUDE,
+    },
 }
 
 MONGO_URI = os.environ["MONGO_URI"]
@@ -113,6 +123,11 @@ def failed_event(started_at: datetime, error: Exception) -> dict[str, Any]:
 def main() -> None:
     if POLL_INTERVAL_SECONDS <= 0:
         raise ValueError("POLL_INTERVAL_SECONDS must be greater than zero")
+    if not (
+        TARTU_BBOX_MIN_LONGITUDE < TARTU_BBOX_MAX_LONGITUDE
+        and TARTU_BBOX_MIN_LATITUDE < TARTU_BBOX_MAX_LATITUDE
+    ):
+        raise ValueError("Tartu bounding-box minimums must be below maximums")
 
     client = MongoClient(MONGO_URI)
     collection = client[MONGO_DATABASE][MONGO_COLLECTION]
@@ -120,6 +135,7 @@ def main() -> None:
     collection.create_index([("status", 1), ("started_at", -1)])
 
     logger.info("Starting Ridango poller; interval=%s seconds", POLL_INTERVAL_SECONDS)
+    next_poll_deadline = time.monotonic()
     while True:
         started_at = utc_now()
         try:
@@ -133,7 +149,8 @@ def main() -> None:
         except Exception:
             logger.exception("Could not store poll event in MongoDB")
 
-        time.sleep(POLL_INTERVAL_SECONDS)
+        next_poll_deadline += POLL_INTERVAL_SECONDS
+        time.sleep(max(0, next_poll_deadline - time.monotonic()))
 
 
 if __name__ == "__main__":

@@ -25,6 +25,10 @@ POSTGRES_DB = os.environ["POSTGRES_DB"]
 POSTGRES_USER = os.environ["POSTGRES_USER"]
 POSTGRES_PASSWORD = os.environ["POSTGRES_PASSWORD"]
 CLEANER_INTERVAL_SECONDS = float(os.getenv("CLEANER_INTERVAL_SECONDS", "10"))
+TARTU_BBOX_MIN_LONGITUDE = float(os.getenv("TARTU_BBOX_MIN_LONGITUDE", "26.4820"))
+TARTU_BBOX_MAX_LONGITUDE = float(os.getenv("TARTU_BBOX_MAX_LONGITUDE", "26.9720"))
+TARTU_BBOX_MIN_LATITUDE = float(os.getenv("TARTU_BBOX_MIN_LATITUDE", "58.2871"))
+TARTU_BBOX_MAX_LATITUDE = float(os.getenv("TARTU_BBOX_MAX_LATITUDE", "58.4751"))
 DDL_PATH = Path("/docker-entrypoint-initdb.d/04_create_vehicle_observation.sql")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -112,6 +116,13 @@ def parse_coordinate(
     return parsed
 
 
+def is_in_tartu_bounding_box(latitude: float, longitude: float) -> bool:
+    return (
+        TARTU_BBOX_MIN_LATITUDE <= latitude <= TARTU_BBOX_MAX_LATITUDE
+        and TARTU_BBOX_MIN_LONGITUDE <= longitude <= TARTU_BBOX_MAX_LONGITUDE
+    )
+
+
 def extract_gtfs_trip_id(ridango_trip_id: str | None, errors: list[str]) -> str | None:
     if ridango_trip_id is None:
         return None
@@ -125,11 +136,36 @@ def extract_gtfs_trip_id(ridango_trip_id: str | None, errors: list[str]) -> str 
     return gtfs_trip_id
 
 
-def trip_match_count(cursor, gtfs_trip_id: str | None) -> int:
-    if gtfs_trip_id is None:
+def active_gtfs_file_version(cursor, observed_at: datetime | None) -> str | None:
+    if observed_at is None:
+        return None
+    cursor.execute(
+        """
+        SELECT file_version
+        FROM bronze.gtfs_feed_run
+        WHERE activated_at <= %s
+        ORDER BY activated_at DESC
+        LIMIT 1
+        """,
+        (observed_at,),
+    )
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def trip_match_count(
+    cursor, gtfs_trip_id: str | None, gtfs_file_version: str | None
+) -> int:
+    if gtfs_trip_id is None or gtfs_file_version is None:
         return 0
     cursor.execute(
-        "SELECT COUNT(*) FROM gold.dim_trip WHERE trip_id = %s", (gtfs_trip_id,)
+        """
+        SELECT COUNT(*)
+        FROM silver.silver_historical_trips
+        WHERE trip_id = %s
+          AND file_version = %s
+        """,
+        (gtfs_trip_id, gtfs_file_version),
     )
     return cursor.fetchone()[0]
 
@@ -137,7 +173,10 @@ def trip_match_count(cursor, gtfs_trip_id: str | None) -> int:
 def observation_values(cursor, item: Any) -> tuple[Any, ...]:
     errors: list[str] = []
     if not isinstance(item, dict):
-        return (None, None, None, None, None, None, None, None, False, "payload item invalid")
+        return (
+            None, None, None, None, None, None, None, None, None,
+            False, "payload item invalid",
+        )
 
     device_id = parse_text(item.get("deviceId"), "device_id", errors)
     trip = item.get("trip") if isinstance(item.get("trip"), dict) else {}
@@ -148,14 +187,23 @@ def observation_values(cursor, item: Any) -> tuple[Any, ...]:
     route_short_name = parse_text(trip.get("routeShortName"), "route_short_name", errors)
     observed_at = parse_timestamp(item.get("updateTime"), errors)
     service_date = parse_service_date(trip.get("startDate"), errors)
+    gtfs_file_version = active_gtfs_file_version(cursor, observed_at)
+    if gtfs_file_version is None:
+        errors.append("no GTFS feed active at observation time")
 
     position = item.get("position") if isinstance(item.get("position"), dict) else {}
     if not position:
         errors.append("position missing or invalid")
     latitude = parse_coordinate(position.get("latitude"), "latitude", -90, 90, errors)
     longitude = parse_coordinate(position.get("longitude"), "longitude", -180, 180, errors)
+    if (
+        latitude is not None
+        and longitude is not None
+        and not is_in_tartu_bounding_box(latitude, longitude)
+    ):
+        errors.append("coordinates outside configured Tartu bounding box")
 
-    matches = trip_match_count(cursor, gtfs_trip_id)
+    matches = trip_match_count(cursor, gtfs_trip_id, gtfs_file_version)
     if gtfs_trip_id is not None and matches != 1:
         errors.append(f"gtfs_trip_id matched {matches} trips; expected 1")
 
@@ -166,6 +214,7 @@ def observation_values(cursor, item: Any) -> tuple[Any, ...]:
         service_date,
         ridango_trip_id,
         gtfs_trip_id,
+        gtfs_file_version,
         route_short_name,
         latitude,
         longitude,
@@ -188,10 +237,10 @@ def clean_poll(connection, raw_poll: dict[str, Any]) -> int:
                     """
                     INSERT INTO silver.vehicle_observation (
                         source_poll_id, source_item_index, device_id, observed_at,
-                        service_date, ridango_trip_id, gtfs_trip_id, route_short_name,
-                        latitude, longitude, is_valid, validation_error
+                        service_date, ridango_trip_id, gtfs_trip_id, gtfs_file_version,
+                        route_short_name, latitude, longitude, is_valid, validation_error
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (poll_id, item_index, *values),
                 )
@@ -221,6 +270,11 @@ def run_once(connection, collection) -> int:
 def main() -> None:
     if CLEANER_INTERVAL_SECONDS <= 0:
         raise ValueError("CLEANER_INTERVAL_SECONDS must be greater than zero")
+    if not (
+        TARTU_BBOX_MIN_LONGITUDE < TARTU_BBOX_MAX_LONGITUDE
+        and TARTU_BBOX_MIN_LATITUDE < TARTU_BBOX_MAX_LATITUDE
+    ):
+        raise ValueError("Tartu bounding-box minimums must be below maximums")
 
     mongo_client = MongoClient(MONGO_URI)
     collection = mongo_client[MONGO_DATABASE][MONGO_COLLECTION]
