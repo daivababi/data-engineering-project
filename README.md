@@ -96,6 +96,10 @@ Expected result: all models and tests pass.
 
 ## Business queries
 
+> **Disclaimer:** The available data was collected over a short period. These
+> results are suitable for demonstrating the pipeline only and must not be used
+> to make public-transport decisions.
+
 The five Project 1 business questions are in [`queries/`](queries/). They query
 `gold.stop_arrival_stats` and cover delay categories, lines, stops, scheduled
 weekday/hour, and monthly reliability.
@@ -105,25 +109,54 @@ Run a file in pgAdmin’s Query Tool, or copy its SQL into the editor and press
 
 Below are screenshots of the query results on my machine. Your results will look different because the repo contains only a small seed dataset, whereas my machine has been collecting data over a longer period.
 
-### 1. Delay categories
+### 1. [Delay categories](queries/01_delay_categories.sql)
+
+**Question:** What percentage of arrivals to a stop are on time (up to one minute late),
+moderately delayed (two to five minutes), or severely delayed (six or more
+minutes)?
 
 ![Delay categories query result](docs/screenshots/pgadmin/01.jpg)
 
-### 2. Delays by line
+**Answer:** In this limited dataset, 2% of arrivals were severely delayed by six
+or more minutes, while about half were on time (up to one minute late).
+
+### 2. [Delays by line](queries/02_delays_by_line.sql)
+
+**Question:** Which bus lines have the highest proportion of delays?
 
 ![Delays by line query result](docs/screenshots/pgadmin/02.jpg)
 
-### 3. Delays by stop
+**Answer:** Line 5 has the highest observed proportion of delayed arrivals.
+However, it has only 27 observed arrivals, so this result is less reliable than
+the following lines, which have larger samples.
+
+### 3. [Delays by stop](queries/03_delays_by_stop.sql)
+
+**Question:** Which bus stops have the highest proportion of delays?
 
 ![Delays by stop query result](docs/screenshots/pgadmin/03.jpg)
 
-### 4. Delays by time
+**Answer:** Tartu Maja III has the highest observed proportion of delayed
+arrivals, although the differences between the listed stops are small.
+
+### 4. [Delays by time](queries/04_delays_by_time.sql)
+
+**Question:** At what time of day and day of the week are delays most frequent?
 
 ![Delays by time query result](docs/screenshots/pgadmin/04.jpg)
 
-### 5. Reliability over time
+**Answer:** The observation period is too short to draw meaningful conclusions
+about the weekday or scheduled hour with the most delays.
+
+### 5. [Reliability over time](queries/05_reliability_over_time.sql)
+
+**Question:** How does service reliability change over time?
 
 ![Reliability over time query result](docs/screenshots/pgadmin/05.jpg)
+
+**Answer:** The available data does not cover a long enough period to identify
+a reliability trend. Longer continuous collection, for example through a hosted
+deployment, would be needed.
 
 ## Shutdown
 
