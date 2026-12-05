@@ -257,7 +257,28 @@ def new_successful_polls(collection, last_poll_id: str | None):
     return collection.find(query).sort("started_at", 1)
 
 
+def gtfs_feed_is_ready(connection) -> bool:
+    """Return whether the initial GTFS version has been registered."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regclass('bronze.gtfs_feed_run') IS NOT NULL "
+            "AND to_regclass('silver.silver_historical_trips') IS NOT NULL"
+        )
+        if not cursor.fetchone()[0]:
+            return False
+        cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM bronze.gtfs_feed_run "
+            "WHERE activated_at IS NOT NULL AND source_type = 'download')"
+        )
+        return cursor.fetchone()[0]
+
+
 def run_once(connection, collection) -> int:
+    # Do not permanently classify seed observations as invalid while a clean
+    # installation is still waiting for its first GTFS update DAG run.
+    if not gtfs_feed_is_ready(connection):
+        return 0
+
     last_poll_id = latest_cleaned_poll_id(connection)
     processed_count = 0
     for raw_poll in new_successful_polls(collection, last_poll_id):

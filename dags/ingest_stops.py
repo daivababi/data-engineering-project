@@ -84,6 +84,7 @@ def is_in_estonia(lat: float, lon: float) -> bool:
     start_date=datetime(2026, 1, 1),
     schedule=None,
     catchup=False,
+    is_paused_upon_creation=False,
     params={
         "file_path": Param(STOPS_FILE, type="string"),
         "file_version": Param("v1", type="string"),

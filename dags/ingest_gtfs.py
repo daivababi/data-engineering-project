@@ -28,6 +28,7 @@ INGESTED_GTFS_FILES = {
     dag_id="ingest_gtfs",
     schedule=None,
     catchup=False,
+    is_paused_upon_creation=False,
     tags=["bronze", "gtfs"],
 )
 def ingest_gtfs():

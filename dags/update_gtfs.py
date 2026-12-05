@@ -1,4 +1,5 @@
 from airflow.decorators import dag, task
+from airflow.operators.empty import EmptyOperator
 from airflow.operators.bash import BashOperator
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from datetime import datetime
@@ -38,6 +39,7 @@ def db_connection():
     start_date=datetime(2026, 1, 1),
     schedule="@daily",
     catchup=False,
+    is_paused_upon_creation=False,
     tags=["gtfs"],
 )
 def update_gtfs():
@@ -103,6 +105,17 @@ def update_gtfs():
     @task
     def check_if_changed(source_available):
         GTFS_VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
+
+        # A clean checkout contains a GTFS snapshot that matches the Mongo seed
+        # fixture.  Register and ingest it first, so historical seed events are
+        # resolved against the schedule that was valid when they were recorded.
+        with db_connection() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM bronze.gtfs_feed_run")
+            has_feed_runs = cursor.fetchone()[0] > 0
+        if not has_feed_runs:
+            print("No GTFS version recorded; bootstrapping repository GTFS data")
+            return {"action": "seed_bootstrap"}
+
         if not source_available:
             if CURRENT_VERSION_FILE.exists():
                 print("GTFS source unavailable, using last known version") 
@@ -121,10 +134,14 @@ def update_gtfs():
             print(f"Previous Last-Modified: {old_last_modified}")
 
             current_version = None
+            current_source_type = None
             if CURRENT_VERSION_FILE.exists():
-                current_version = json.loads(
-                    CURRENT_VERSION_FILE.read_text()
-                ).get("version")
+                current_version_info = json.loads(CURRENT_VERSION_FILE.read_text())
+                current_version = current_version_info.get("version")
+                # Versions created before source_type was added were downloads.
+                current_source_type = current_version_info.get(
+                    "source_type", "download"
+                )
             has_content_version = (
                 isinstance(current_version, str)
                 and re.fullmatch(r"[0-9a-f]{64}", current_version) is not None
@@ -134,6 +151,7 @@ def update_gtfs():
                 old_last_modified == new_last_modified
                 and new_last_modified is not None
                 and has_content_version
+                and current_source_type == "download"
             ):
                 print("GTFS has not changed")
                 return {"action": "skip"}
@@ -153,12 +171,13 @@ def update_gtfs():
                 "GTFS has not changed"
             )
 
-        if result["action"] == "fallback":
+        if result["action"] in {"seed_bootstrap", "fallback"}:
             files = sorted(RAW_FALLBACK_DIR.glob("*.txt"))
             if not files:
                 raise Exception("No fallback GTFS files found")
 
-            digest = hashlib.sha256(b"fallback\0")
+            source_type = result["action"]
+            digest = hashlib.sha256(f"{source_type}\0".encode("utf-8"))
             for file in files:
                 digest.update(file.name.encode("utf-8"))
                 digest.update(b"\0")
@@ -170,7 +189,6 @@ def update_gtfs():
 
             for file in files:
                 shutil.copy(file, version_dir / file.name)
-            source_type = "fallback"
             last_modified = None
         else:
             response = requests.get(GTFS_URL, timeout=120)
@@ -207,7 +225,8 @@ def update_gtfs():
             LAST_MODIFIED_FILE.write_text(last_modified)
         version_info = {
             "version": version,
-            "path": str(version_dir)
+            "path": str(version_dir),
+            "source_type": source_type,
         }
         CURRENT_VERSION_FILE.write_text(json.dumps(version_info, indent=2))
         print(f"GTFS extracted to {version_dir}")
@@ -245,6 +264,7 @@ def update_gtfs():
 
     @task
     def activate_version(version_info):
+        bootstrap = version_info.get("source_type") == "seed_bootstrap"
         with db_connection() as connection, connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE bronze.gtfs_feed_run SET is_current = FALSE "
@@ -252,9 +272,13 @@ def update_gtfs():
             )
             cursor.execute("""
                 UPDATE bronze.gtfs_feed_run
-                SET is_current = TRUE, activated_at = now()
+                SET is_current = TRUE,
+                    activated_at = CASE
+                        WHEN %s THEN '-infinity'::timestamptz
+                        ELSE now()
+                    END
                 WHERE file_version = %s
-            """, (version_info["version"],))
+            """, (bootstrap, version_info["version"]))
             if cursor.rowcount != 1:
                 raise ValueError(
                     f"Cannot activate unrecorded GTFS version {version_info['version']}"
@@ -319,11 +343,28 @@ def update_gtfs():
         bash_command=(
             "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
             "dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
-            "--select dim_date dim_stop dim_trip"
+            "--threads 1 --select dim_date dim_stop dim_trip"
         ),
     )
 
+    @task.branch
+    def follow_up_after_seed_bootstrap(version_info):
+        if version_info.get("source_type") == "seed_bootstrap":
+            return "trigger_current_gtfs_after_seed"
+        return "gtfs_update_complete"
+
+    trigger_current_gtfs_after_seed = TriggerDagRunOperator(
+        task_id="trigger_current_gtfs_after_seed",
+        trigger_dag_id="update_gtfs",
+        wait_for_completion=False,
+    )
+    gtfs_update_complete = EmptyOperator(task_id="gtfs_update_complete")
+
     activated_version = activate_version(download)
     schema >> check >> changed >> download >> recorded_version >> trigger_gtfs >> trigger_stops >> dbt_build_historical_silver >> activated_version >> dbt_prepare_snapshot_sources >> dbt_snapshot >> dbt_build
+    dbt_build >> follow_up_after_seed_bootstrap(download) >> [
+        trigger_current_gtfs_after_seed,
+        gtfs_update_complete,
+    ]
 
 update_gtfs()
