@@ -148,10 +148,11 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ```
 
 ## Checkpoint 2 evidence
+![Dags](docs/screenshots/airflow/dags.png)
+![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
+![Dags](docs/screenshots/airflow/dag_build_stop_arrival_stats.pngdag_buid_stop_arrival_stats.png)
+![Dags](docs/screenshots/airflow/lineage_graph.png)
 
-- [ ] TODO: Add an Airflow `update_gtfs` DAG screenshot.
-- [ ] TODO: Add an Airflow `build_stop_arrival_stats` DAG screenshot.
-- [ ] TODO: Add a dbt lineage/DAG screenshot.
 - [ ] TODO: Verify/update [`docs/architecture.png`](docs/architecture.png).
 - [ ] TODO: Verify/update [`docs/schema.png`](docs/schema.png).
 
