@@ -150,7 +150,7 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ## Checkpoint 2 evidence
 ![Dags](docs/screenshots/airflow/dags.png)
 ![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
-![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png
+![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png)
 ![Dags](docs/screenshots/airflow/lineage_graph.png)
 ![Schema](docs/scheme_1.png)
 
