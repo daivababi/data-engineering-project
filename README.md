@@ -150,11 +150,12 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ## Checkpoint 2 evidence
 ![Dags](docs/screenshots/airflow/dags.png)
 ![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
-![Dags](docs/screenshots/airflow/dag_build_stop_arrival_stats.pngdag_buid_stop_arrival_stats.png)
+![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png
 ![Dags](docs/screenshots/airflow/lineage_graph.png)
+![Schema](docs/scheme_1.png)
 
 - [ ] TODO: Verify/update [`docs/architecture.png`](docs/architecture.png).
-- [ ] TODO: Verify/update [`docs/schema.png`](docs/schema.png).
+
 
 ## Report checklist
 
