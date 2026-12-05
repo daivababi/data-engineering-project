@@ -8,7 +8,7 @@ dbt/        dbt models, snapshots, sources, and tests
 src/        Ridango poller, cleaner, and stop-event generator
 queries/    SQL answering the five business questions
 ddl/        PostgreSQL schema migrations
-data/seed/  Optional MongoDB seed data for an empty database
+data/       Optional MongoDB seed data and raw data for an empty database
 ```
 
 ## Run instructions
@@ -191,4 +191,5 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ![Dags](docs/screenshots/airflow/dags.png)
 ![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
 ![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png)
-![Dags](docs/screenshots/airflow/lineage_graph.png)
+![Lineage graph](docs/screenshots/airflow/lineage_graph.png)
+![Docker desktop](docs/screenshots/docker.png)
