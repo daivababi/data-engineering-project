@@ -86,13 +86,20 @@ SELECT * FROM gold.stop_arrival_stats LIMIT 20;
 
 ### dbt
 
-Run all dbt models and tests:
+Build the dbt models and run their associated tests:
 
 ```bash
 docker compose exec dbt dbt build
 ```
 
-Expected result: all models and tests pass.
+To run the tests separately (without rebuilding the models), use:
+
+```bash
+docker compose exec dbt dbt test
+```
+
+See the [dbt test files](dbt/tests/) for the SQL data tests. A successful run
+reports that the selected models and tests passed.
 
 ## Business queries
 
