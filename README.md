@@ -42,7 +42,7 @@ Open Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`.
 
 1. Make sure the `ingest_gtfs`, `ingest_stops`, `update_gtfs` DAGs are unpaused.
 
-2. Make sure `update_gtfs` is running. If it isn't trigger it manually. Wait for it to finish; should take about 2 mins.
+2. Make sure `update_gtfs` is running. If it isn't, trigger it manually. Wait for it to finish; should take about 2 mins.
 
 3. Unpause and trigger
 `build_stop_arrival_stats` and make sure it succeeds; it also runs automatically every 5 minutes.
@@ -92,7 +92,7 @@ Run all dbt models and tests:
 docker compose exec dbt dbt build
 ```
 
-Expected result: all 112 selected models and tests pass.
+Expected result: all models and tests pass.
 
 ## Business queries
 
@@ -103,7 +103,7 @@ weekday/hour, and monthly reliability.
 Run a file in pgAdmin’s Query Tool, or copy its SQL into the editor and press
 **F5**.
 
-Below are screenshots of the query results on my machine. Your results will look different because the repo only contains a small seed dataset while my machine has been collecting data over a longer time.
+Below are screenshots of the query results on my machine. Your results will look different because the repo contains only a small seed dataset, whereas my machine has been collecting data over a longer period.
 
 ### 1. Delay categories
 
@@ -153,14 +153,3 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png)
 ![Dags](docs/screenshots/airflow/lineage_graph.png)
 ![Schema](docs/scheme_1.png)
-
-- [ ] TODO: Verify/update [`docs/architecture.png`](docs/architecture.png).
-
-
-## Report checklist
-
-- [ ] Explain changes from Project 1.
-- [ ] Explain the architecture, PostgreSQL choice, and key design choices.
-- [ ] Link representative pipelines, models, tests, and query results.
-- [ ] State each member’s role and contribution percentage.
-- [ ] Include the required LLM disclosure and chat links.
