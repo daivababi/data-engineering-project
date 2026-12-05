@@ -40,9 +40,11 @@ stored.
 
 Open Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`.
 
-Unpause and trigger `update_gtfs` and wait for every task to succeed or skip.
+1. Make sure the `ingest_gtfs`, `ingest_stops`, `update_gtfs` DAGs are unpaused.
 
-Then unpause and trigger
+2. Make sure `update_gtfs` is running. If it isn't trigger it manually. Wait for it to finish; should take about 2 mins.
+
+3. Unpause and trigger
 `build_stop_arrival_stats` and make sure it succeeds; it also runs automatically every 5 minutes.
 
 ### pgAdmin
