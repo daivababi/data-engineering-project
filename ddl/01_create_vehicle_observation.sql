@@ -22,17 +22,8 @@ CREATE TABLE IF NOT EXISTS silver.vehicle_observation (
     )
 );
 
-ALTER TABLE silver.vehicle_observation
-    DROP COLUMN IF EXISTS trip_match_count;
-
-ALTER TABLE silver.vehicle_observation
-    ADD COLUMN IF NOT EXISTS service_date DATE;
-
-ALTER TABLE silver.vehicle_observation
-    ADD COLUMN IF NOT EXISTS gtfs_file_version TEXT;
-
 COMMENT ON COLUMN silver.vehicle_observation.service_date IS
-    'Ridango trip start date; combine with GTFS arrival offsets, which may exceed 24:00:00.';
+    'Ridango trip start date; GTFS arrival offsets may exceed 24:00:00.';
 
 CREATE INDEX IF NOT EXISTS ix_vehicle_observation_cleaned_at
     ON silver.vehicle_observation (cleaned_at DESC);

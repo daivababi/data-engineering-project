@@ -84,15 +84,22 @@ def ingest_gtfs():
                     table = sql.Identifier("bronze", table_name)
                     stage = sql.Identifier(f"stage_{table_name}")
 
-                    column_definitions = sql.SQL(", ").join(
-                        sql.SQL("{} TEXT").format(sql.Identifier(column)) for column in columns
+                    source_column_definitions = sql.SQL(", ").join(
+                        sql.SQL("{} TEXT").format(sql.Identifier(column))
+                        for column in columns
                     )
+                    table_definitions = sql.SQL(", ").join([
+                        source_column_definitions,
+                        sql.SQL("file_version TEXT NOT NULL"),
+                        sql.SQL("loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()"),
+                    ])
                     cur.execute(
                         sql.SQL("CREATE TABLE IF NOT EXISTS {} ({})").format(
-                            table, column_definitions
+                            table, table_definitions
                         )
                     )
 
+                    # Preserve fields newly introduced by a future GTFS feed.
                     for column in columns:
                         cur.execute(
                             sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS {} TEXT").format(
@@ -101,32 +108,8 @@ def ingest_gtfs():
                         )
                     cur.execute(
                         sql.SQL(
-                            "ALTER TABLE {} ADD COLUMN IF NOT EXISTS "
-                            "file_version TEXT"
-                        ).format(table)
-                    )
-                    cur.execute(
-                        sql.SQL(
-                            "UPDATE {} SET file_version = %s "
-                            "WHERE file_version IS NULL"
-                        ).format(table),
-                        ("legacy_pre_versioning",),
-                    )
-                    cur.execute(
-                        sql.SQL(
-                            "ALTER TABLE {} ALTER COLUMN file_version SET NOT NULL"
-                        ).format(table)
-                    )
-                    cur.execute(
-                        sql.SQL(
-                            "ALTER TABLE {} ADD COLUMN IF NOT EXISTS "
-                            "loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()"
-                        ).format(table)
-                    )
-                    cur.execute(
-                        sql.SQL(
                             "CREATE TEMP TABLE {} ({}) ON COMMIT DROP"
-                        ).format(stage, column_definitions)
+                        ).format(stage, source_column_definitions)
                     )
                     copy_statement = sql.SQL(
                         "COPY {} ({}) FROM STDIN WITH (FORMAT CSV, HEADER TRUE)"

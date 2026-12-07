@@ -1,25 +1,5 @@
 CREATE SCHEMA IF NOT EXISTS silver;
 
--- Migrate the former operational Gold tables into Silver. The final analytical
--- fact table will be built by dbt from this detected-arrivals staging table.
-DO $$
-BEGIN
-    IF to_regclass('gold.stop_event_processing') IS NOT NULL
-       AND to_regclass('silver.stop_event_processing') IS NULL THEN
-        ALTER TABLE gold.stop_event_processing SET SCHEMA silver;
-    END IF;
-
-    IF to_regclass('gold.fact_observed_stop_arrival') IS NOT NULL
-       AND to_regclass('silver.observed_stop_arrival') IS NULL THEN
-        ALTER TABLE gold.fact_observed_stop_arrival SET SCHEMA silver;
-    END IF;
-
-    IF to_regclass('silver.fact_observed_stop_arrival') IS NOT NULL
-       AND to_regclass('silver.observed_stop_arrival') IS NULL THEN
-        ALTER TABLE silver.fact_observed_stop_arrival RENAME TO observed_stop_arrival;
-    END IF;
-END $$;
-
 CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
     arrival_id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_poll_id      UUID NOT NULL,
@@ -43,47 +23,8 @@ CREATE TABLE IF NOT EXISTS silver.observed_stop_arrival (
         REFERENCES silver.vehicle_observation (source_poll_id, source_item_index)
 );
 
-ALTER TABLE silver.observed_stop_arrival
-    ADD COLUMN IF NOT EXISTS delay_minutes INTEGER;
-
-ALTER TABLE silver.observed_stop_arrival
-    ADD COLUMN IF NOT EXISTS line_no TEXT;
-
-ALTER TABLE silver.observed_stop_arrival
-    ADD COLUMN IF NOT EXISTS stop_name TEXT;
-
-ALTER TABLE silver.observed_stop_arrival
-    ADD COLUMN IF NOT EXISTS gtfs_file_version TEXT;
-
-ALTER TABLE silver.observed_stop_arrival
-    ADD COLUMN IF NOT EXISTS exact_delay INTERVAL;
-
-UPDATE silver.observed_stop_arrival
-SET exact_delay = actual_arrival - scheduled_arrival
-WHERE exact_delay IS NULL;
-
-ALTER TABLE silver.observed_stop_arrival
-    ALTER COLUMN exact_delay SET NOT NULL;
-
 COMMENT ON COLUMN silver.observed_stop_arrival.exact_delay IS
     'Signed actual_arrival minus scheduled_arrival interval at timestamp precision.';
-
--- New rows are populated by generate_stop_events.py. Do not backfill through
--- current Silver GTFS models here: this DDL runs before the first GTFS/dbt
--- refresh in a clean environment.
-
-UPDATE silver.observed_stop_arrival
-SET delay_minutes = GREATEST(
-    0,
-    FLOOR(EXTRACT(EPOCH FROM (actual_arrival - scheduled_arrival)) / 60)::INTEGER
-)
-WHERE delay_minutes IS NULL;
-
-ALTER TABLE silver.observed_stop_arrival
-    ALTER COLUMN delay_minutes SET NOT NULL;
-
-ALTER TABLE silver.observed_stop_arrival
-    DROP COLUMN IF EXISTS delay_seconds;
 
 CREATE INDEX IF NOT EXISTS ix_observed_stop_arrival_trip_date
     ON silver.observed_stop_arrival (

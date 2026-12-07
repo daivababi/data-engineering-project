@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from pathlib import Path
 
 import psycopg2
 
@@ -22,8 +21,6 @@ FACT_GENERATOR_INTERVAL_SECONDS = float(
 )
 FACT_GENERATOR_BATCH_SIZE = int(os.getenv("FACT_GENERATOR_BATCH_SIZE", "500"))
 STOP_RADIUS_METERS = float(os.getenv("STOP_RADIUS_METERS", "25"))
-DDL_PATH = Path("/docker-entrypoint-initdb.d/05_create_observed_stop_arrivals.sql")
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -37,12 +34,6 @@ def postgres_connection():
         password=POSTGRES_PASSWORD,
         options="-c timezone=Europe/Tallinn",
     )
-
-
-def ensure_fact_tables(connection) -> None:
-    with DDL_PATH.open(encoding="utf-8") as ddl_file, connection.cursor() as cursor:
-        cursor.execute(ddl_file.read())
-    connection.commit()
 
 
 def gtfs_file_version_at(cursor, observed_at):
@@ -343,7 +334,6 @@ def main() -> None:
 
     connection = postgres_connection()
     try:
-        ensure_fact_tables(connection)
         logger.info(
             "Starting stop-event generator; interval=%s seconds, radius=%s metres",
             FACT_GENERATOR_INTERVAL_SECONDS,

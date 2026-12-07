@@ -7,7 +7,7 @@ dags/       Airflow GTFS and Gold-mart DAGs
 dbt/        dbt models, snapshots, sources, and tests
 src/        Ridango poller, cleaner, and stop-event generator
 queries/    SQL answering the five business questions
-ddl/        PostgreSQL schema migrations
+ddl/        PostgreSQL schema initialization
 data/seed/  Optional MongoDB seed data for an empty database
 ```
 

@@ -9,7 +9,6 @@ import math
 import os
 import time
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any
 
 import psycopg2
@@ -29,8 +28,6 @@ TARTU_BBOX_MIN_LONGITUDE = float(os.getenv("TARTU_BBOX_MIN_LONGITUDE", "26.4820"
 TARTU_BBOX_MAX_LONGITUDE = float(os.getenv("TARTU_BBOX_MAX_LONGITUDE", "26.9720"))
 TARTU_BBOX_MIN_LATITUDE = float(os.getenv("TARTU_BBOX_MIN_LATITUDE", "58.2871"))
 TARTU_BBOX_MAX_LATITUDE = float(os.getenv("TARTU_BBOX_MAX_LATITUDE", "58.4751"))
-DDL_PATH = Path("/docker-entrypoint-initdb.d/04_create_vehicle_observation.sql")
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -44,12 +41,6 @@ def postgres_connection():
         password=POSTGRES_PASSWORD,
         options="-c timezone=Europe/Tallinn",
     )
-
-
-def ensure_observation_table(connection) -> None:
-    with DDL_PATH.open(encoding="utf-8") as ddl_file, connection.cursor() as cursor:
-        cursor.execute(ddl_file.read())
-    connection.commit()
 
 
 def latest_cleaned_poll_id(connection) -> str | None:
@@ -258,7 +249,7 @@ def new_successful_polls(collection, last_poll_id: str | None):
 
 
 def gtfs_feed_is_ready(connection) -> bool:
-    """Return whether the initial GTFS version has been registered."""
+    """Return whether an activated GTFS version and its trips are available."""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT to_regclass('bronze.gtfs_feed_run') IS NOT NULL "
@@ -268,14 +259,12 @@ def gtfs_feed_is_ready(connection) -> bool:
             return False
         cursor.execute(
             "SELECT EXISTS (SELECT 1 FROM bronze.gtfs_feed_run "
-            "WHERE activated_at IS NOT NULL AND source_type = 'download')"
+            "WHERE activated_at IS NOT NULL)"
         )
         return cursor.fetchone()[0]
 
 
 def run_once(connection, collection) -> int:
-    # Do not permanently classify seed observations as invalid while a clean
-    # installation is still waiting for its first GTFS update DAG run.
     if not gtfs_feed_is_ready(connection):
         return 0
 
@@ -301,7 +290,6 @@ def main() -> None:
     collection = mongo_client[MONGO_DATABASE][MONGO_COLLECTION]
     connection = postgres_connection()
     try:
-        ensure_observation_table(connection)
         logger.info("Starting Ridango cleaner; interval=%s seconds", CLEANER_INTERVAL_SECONDS)
         while True:
             try:
