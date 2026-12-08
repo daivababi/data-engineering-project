@@ -11,7 +11,6 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["postgres", "-c", "timezone=Europe/Tallinn"]
-    restart: unless-stopped
     env_file:
       - .env
     ports:
@@ -28,7 +27,6 @@ services:
 
   pgadmin:
     image: elestio/pgadmin:REL-8_10
-    restart: unless-stopped
     env_file:
       - .env
     environment:
@@ -55,7 +53,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    restart: unless-stopped
 
   mongo-seed:
     image: mongo:8.0.34
@@ -72,7 +69,6 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
-    restart: "no"
 
   ridango-poller:
     image: project18-ridango-poller
@@ -92,7 +88,6 @@ services:
     depends_on:
       mongo-seed:
         condition: service_completed_successfully
-    restart: unless-stopped
 
   ridango-cleaner:
     image: project18-ridango-cleaner
@@ -119,7 +114,6 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-    restart: unless-stopped
 
   ridango-fact-generator:
     image: project18-ridango-fact-generator
@@ -139,7 +133,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    restart: unless-stopped
 
   mongo-express:
     image: mongo-express:1.0.2
@@ -153,7 +146,6 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
-    restart: unless-stopped
 
   airflow-db:
     container_name: airflow-db
@@ -173,7 +165,6 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 10s
       retries: 5
-    restart: always
 
   airflow-webserver:
     <<: *airflow-image
@@ -208,7 +199,6 @@ services:
         condition: service_completed_successfully
       airflow-db:
         condition: service_healthy
-    restart: always
 
   airflow-scheduler:
     <<: *airflow-image
@@ -222,7 +212,6 @@ services:
         condition: service_completed_successfully
       airflow-db:
         condition: service_healthy
-    restart: always
     
   airflow-init:
     <<: *airflow-image
@@ -252,7 +241,6 @@ services:
     depends_on:
       airflow-db:
         condition: service_healthy
-    restart: "no"
 
   dbt:
     image: project18-dbt
@@ -273,7 +261,6 @@ services:
         condition: service_healthy
     tty: true
     stdin_open: true
-    restart: always 
 
 volumes:
   postgres_data:
