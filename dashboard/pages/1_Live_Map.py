@@ -299,10 +299,9 @@ def render_map():
     if stops.empty:
         st.warning("No active GTFS stops are available.")
 
-    # Preserve user zoom and pan across refreshes
     map_view = folium.Map(
-        location=st.session_state.get("map_center", [58.378, 26.729]),
-        zoom_start=st.session_state.get("map_zoom", 13),
+        location=[58.378, 26.729],
+        zoom_start=13,
         tiles=None,
         control_scale=True,
     )
@@ -437,21 +436,15 @@ def render_map():
         )
 
     stop_layer.add_to(map_view)
-    bus_layer.add_to(map_view)
-    folium.LayerControl(collapsed=False).add_to(map_view)
-
-    map_state = st_folium(
+    st_folium(
         map_view,
+        key="tartu_live_map",
         height=650,
         use_container_width=True,
-        returned_objects=["center", "zoom"],
+        returned_objects=[],
+        feature_group_to_add=bus_layer,
+        layer_control=folium.LayerControl(collapsed=False),
     )
-    if map_state and map_state.get("center") and map_state.get("zoom"):
-        st.session_state["map_center"] = [
-            map_state["center"]["lat"],
-            map_state["center"]["lng"],
-        ]
-        st.session_state["map_zoom"] = map_state["zoom"]
 
     if bus_table:
         with st.expander("Bus status table", expanded=False):

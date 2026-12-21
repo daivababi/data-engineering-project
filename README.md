@@ -121,14 +121,7 @@ stops from `silver.silver_stops` and recent valid bus positions from
 `silver.vehicle_observation`. The map refreshes every 15 seconds, matching the
 default Ridango polling interval (`POLL_INTERVAL_SECONDS`).
 
-Moving buses use delay-colored arrows with the route number overlaid. Arrow
-direction, speed, and driving/stopped status are estimates based on up to four
-observations from the previous five minutes. At least three observations spanning
-20 seconds are needed to estimate status. Estimated speeds at or below 3 km/h
-are shown as stopped; speeds at or above 5 km/h are shown as driving; values in
-between are labeled “Slow / uncertain.” A stopped bus is matched to its nearest
-active GTFS stop only when it is within 25 metres. Buses with no reliable heading
-use a numbered dot instead of a directional arrow.
+Estimated speeds at or below 3 km/h are shown as stopped; speeds at or above 5 km/h are shown as driving; values in between are labeled “Slow / uncertain.” A stopped bus is matched to its nearest active GTFS stop only when it is within 25 metres. Buses with no reliable heading use a numbered dot instead of a directional arrow.
 
 Positions up to 60 seconds old count as fresh. Older positions are shown in gray
 for up to five minutes, then omitted. Marker colors show the most recent recorded
@@ -137,7 +130,6 @@ stop-arrival delay for the bus's current trip, not a live delay or ETA: green is
 delay is unknown or its arrival observation is more than 20 minutes old. Hover
 over a bus for its status, estimated speed and direction, nearest stop, last
 recorded stop, and delay.
-
 
 ## Business queries
 
