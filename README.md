@@ -105,10 +105,9 @@ reports that the selected models and tests passed.
 
 ### Streamlit
 
-After the Gold refresh succeeds, open <http://localhost:8501>. The
-**Gold reporting rows** count should be greater than zero. This page checks the
-connection to `gold.stop_arrival_stats`; it does not yet include analytical charts.
-Set `DASHBOARD_PORT` in `.env` if port 8501 is already in use.
+Open <http://localhost:8501>. The home page shows the row count in
+`gold.stop_arrival_stats` to confirm that the dashboard can read the reporting
+mart. Set `DASHBOARD_PORT` in `.env` if port 8501 is already in use.
 
 The sidebar discovers the three starter pages in `dashboard/pages/` automatically.
 Each contributor can own one page (Live Map, Business Question 1, or Business
@@ -116,6 +115,29 @@ Question 2) without editing `dashboard/app.py`. Use `from db import query` for
 read-only PostgreSQL queries; pass filter values separately as parameters
 (`query(sql, (value,))` with a `%s` placeholder in the SQL). Rebuild after edits
 with `docker compose up -d --build dashboard`.
+
+The **Live Map** page uses Folium and OpenStreetMap tiles. It displays active GTFS
+stops from `silver.silver_stops` and recent valid bus positions from
+`silver.vehicle_observation`. The map refreshes every 15 seconds, matching the
+default Ridango polling interval (`POLL_INTERVAL_SECONDS`).
+
+Moving buses use delay-colored arrows with the route number overlaid. Arrow
+direction, speed, and driving/stopped status are estimates based on up to four
+observations from the previous five minutes. At least three observations spanning
+20 seconds are needed to estimate status. Estimated speeds at or below 3 km/h
+are shown as stopped; speeds at or above 5 km/h are shown as driving; values in
+between are labeled “Slow / uncertain.” A stopped bus is matched to its nearest
+active GTFS stop only when it is within 25 metres. Buses with no reliable heading
+use a numbered dot instead of a directional arrow.
+
+Positions up to 60 seconds old count as fresh. Older positions are shown in gray
+for up to five minutes, then omitted. Marker colors show the most recent recorded
+stop-arrival delay for the bus's current trip, not a live delay or ETA: green is
+0–1 minutes, yellow is 2–5 minutes, red is 6 or more minutes, and gray means the
+delay is unknown or its arrival observation is more than 20 minutes old. Hover
+over a bus for its status, estimated speed and direction, nearest stop, last
+recorded stop, and delay.
+
 
 ## Business queries
 
