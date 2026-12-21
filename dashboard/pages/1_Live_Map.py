@@ -3,6 +3,7 @@ from html import escape
 from math import atan2, cos, degrees, radians, sin, sqrt
 
 import folium
+from folium.plugins import Fullscreen
 import pandas as pd
 import psycopg2
 import streamlit as st
@@ -10,6 +11,7 @@ from streamlit_folium import st_folium
 
 from db import query
 
+st.set_page_config(page_title="Tartu Bus Map", layout="wide")
 
 FRESH_SECONDS = 60
 MAX_DISPLAY_AGE_SECONDS = 5 * 60
@@ -21,14 +23,13 @@ STOP_RADIUS_METERS = 25
 DELAY_MAX_AGE_SECONDS = 20 * 60
 
 DELAY_COLORS = {
-    "on_time": "#25854a", #green
-    "moderate": "#e0a800", #yellow
-    "severe": "#d93025", #red
-    "unknown": "#737b84", #gray
+    "on_time": "#25854a",  # green
+    "moderate": "#e0a800",  # yellow
+    "severe": "#d93025",  # red
+    "unknown": "#737b84",  # gray
 }
 
-POINT_COLUMNS = [
-    "point_type",
+BUS_COLUMNS = [
     "label",
     "latitude",
     "longitude",
@@ -77,17 +78,37 @@ def compass_direction(bearing):
     return directions[int((bearing + 22.5) // 45) % 8]
 
 
+@st.cache_data(ttl=3600)
+def load_stops():
+    """Cache active GTFS stops for 1 hour so refreshes are faster."""
+    sql = """
+    SELECT
+        COALESCE(stop_name, 'Stop ' || stop_id) AS label,
+        stop_lat::double precision AS latitude,
+        stop_lon::double precision AS longitude
+    FROM silver.silver_stops
+    WHERE is_active
+      AND stop_lat IS NOT NULL
+      AND stop_lon IS NOT NULL
+    """
+    return pd.DataFrame(query(sql), columns=["label", "latitude", "longitude"])
+
+
 st.title("Tartu Bus Map")
 st.caption(
-    "Movement and direction are estimated from recent GPS points. "
-    "Marker color shows the last recorded stop delay, not a live ETA."
-)
-st.caption(
-    "Green: on time (0-1 min) | Yellow: moderate (2-5 min) | "
-    "Red: severe (6+ min) | Gray: unknown or stale."
+    "Pointer = moving | Circle = stopped or unknown direction. "
+    "Green: on time (0–1 min) | Yellow: moderate (2–5 min) | "
+    "Red: severe (6+ min) | Gray: stopped, unknown, or stale."
 )
 
-@st.fragment(run_every=15)
+with st.sidebar:
+    st.subheader("Map controls")
+    auto_refresh = st.toggle("Auto-refresh buses (15s)", value=True)
+    if st.button("Refresh now", use_container_width=True):
+        st.rerun()
+
+
+@st.fragment(run_every=15 if auto_refresh else None)
 def render_map():
     sql = """
     WITH observation_history AS (
@@ -138,28 +159,6 @@ def render_map():
         ) AS arrival ON TRUE
     )
     SELECT
-        'Stop'::text AS point_type,
-        COALESCE(stop_name, 'Stop ' || stop_id) AS label,
-        stop_lat::double precision AS latitude,
-        stop_lon::double precision AS longitude,
-        NULL::text AS device_id,
-        NULL::timestamptz AS observed_at,
-        NULL::text AS route,
-        NULL::date AS service_date,
-        NULL::text AS gtfs_trip_id,
-        NULL::bigint AS sample_rank,
-        NULL::text AS last_stop_name,
-        NULL::integer AS delay_minutes,
-        NULL::timestamptz AS last_arrival_at
-    FROM silver.silver_stops
-    WHERE is_active
-      AND stop_lat IS NOT NULL
-      AND stop_lon IS NOT NULL
-
-    UNION ALL
-
-    SELECT
-        'Bus'::text AS point_type,
         'Bus ' || COALESCE(history.route_short_name, 'unknown line') AS label,
         history.latitude,
         history.longitude,
@@ -185,7 +184,8 @@ def render_map():
     """
 
     try:
-        points = pd.DataFrame(query(sql), columns=POINT_COLUMNS)
+        stops = load_stops()
+        bus_samples = pd.DataFrame(query(sql), columns=BUS_COLUMNS)
     except psycopg2.Error:
         st.error(
             "Could not load map data. Check PostgreSQL and confirm that the GTFS "
@@ -193,8 +193,6 @@ def render_map():
         )
         st.stop()
 
-    stops = points[points["point_type"] == "Stop"]
-    bus_samples = points[points["point_type"] == "Bus"]
     latest_buses = (
         bus_samples.sort_values("observed_at", ascending=False)
         .drop_duplicates("device_id")
@@ -248,6 +246,7 @@ def render_map():
                 speed_kmh = distance / elapsed_seconds * 3.6
                 if speed_kmh <= STOPPED_SPEED_KMH:
                     status = "Stopped"
+                    color = DELAY_COLORS["unknown"]  # gray when stopped
                     bearing = None
                     distances = stops.apply(
                         lambda stop: distance_and_bearing(
@@ -282,19 +281,53 @@ def render_map():
             }
         )
 
-    fresh_count = sum(bus["age_seconds"] <= FRESH_SECONDS for bus in map_buses)
-    st.metric("Buses reporting in the last minute", fresh_count)
+    fresh_count = sum(b["age_seconds"] <= FRESH_SECONDS for b in map_buses)
+    on_time_count = sum(b["color"] == DELAY_COLORS["on_time"] for b in map_buses)
+    moderate_count = sum(b["color"] == DELAY_COLORS["moderate"] for b in map_buses)
+    severe_count = sum(b["color"] == DELAY_COLORS["severe"] for b in map_buses)
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Active (<1 min)", fresh_count)
+    c2.metric("On time (green)", on_time_count)
+    c3.metric("Delayed 2–5m (yellow)", moderate_count)
+    c4.metric("Delayed 6+m (red)", severe_count)
+
+    st.caption(f"Last updated: {datetime.now().strftime('%H:%M:%S')}")
+
     if fresh_count == 0:
         st.info("No fresh bus locations right now. Stale locations are gray.")
     if stops.empty:
         st.warning("No active GTFS stops are available.")
 
+    # Preserve user zoom and pan across refreshes
     map_view = folium.Map(
-        location=[58.378, 26.729],
-        zoom_start=13,
-        tiles="OpenStreetMap",
+        location=st.session_state.get("map_center", [58.378, 26.729]),
+        zoom_start=st.session_state.get("map_zoom", 13),
+        tiles=None,
         control_scale=True,
     )
+
+    # Base layers: Street Map & Satellite
+    folium.TileLayer(
+        tiles="OpenStreetMap",
+        name="Street Map",
+        show=True,
+    ).add_to(map_view)
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri",
+        name="Satellite",
+        show=False,
+    ).add_to(map_view)
+
+    # Fullscreen button
+    Fullscreen(
+        position="topleft",
+        title="Expand map",
+        title_cancel="Exit fullscreen",
+        force_separate_button=True,
+    ).add_to(map_view)
+
     stop_layer = folium.FeatureGroup(name="Bus stops", show=True)
     bus_layer = folium.FeatureGroup(name="Buses", show=True)
 
@@ -302,7 +335,7 @@ def render_map():
         folium.CircleMarker(
             location=[stop.latitude, stop.longitude],
             radius=3,
-            color="#1769aa", # blue
+            color="#1769aa",  # blue
             weight=1,
             fill=True,
             fill_color="#42a5f5",  # blue
@@ -386,6 +419,7 @@ def render_map():
                 ),
                 tooltip=tooltip,
             ).add_to(bus_layer)
+
         bus_table.append(
             {
                 "Bus": bus.label,
@@ -405,10 +439,27 @@ def render_map():
     stop_layer.add_to(map_view)
     bus_layer.add_to(map_view)
     folium.LayerControl(collapsed=False).add_to(map_view)
-    st_folium(map_view, height=650, use_container_width=True, returned_objects=[])
+
+    map_state = st_folium(
+        map_view,
+        height=650,
+        use_container_width=True,
+        returned_objects=["center", "zoom"],
+    )
+    if map_state and map_state.get("center") and map_state.get("zoom"):
+        st.session_state["map_center"] = [
+            map_state["center"]["lat"],
+            map_state["center"]["lng"],
+        ]
+        st.session_state["map_zoom"] = map_state["zoom"]
 
     if bus_table:
-        st.subheader("Bus status")
-        st.dataframe(pd.DataFrame(bus_table), hide_index=True, width="stretch")
+        with st.expander("Bus status table", expanded=False):
+            st.dataframe(
+                pd.DataFrame(bus_table),
+                hide_index=True,
+                use_container_width=True,
+            )
+
 
 render_map()
