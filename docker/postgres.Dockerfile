@@ -7,7 +7,7 @@ RUN apt-get update \
     && python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 WORKDIR /app
-COPY requirements-poller.txt /tmp/requirements-poller.txt
+COPY docker/requirements-poller.txt /tmp/requirements-poller.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-poller.txt
 COPY src/poll_ridango.py src/clean_ridango.py src/generate_stop_events.py /app/src/
 
