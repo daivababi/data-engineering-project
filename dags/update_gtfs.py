@@ -84,6 +84,10 @@ def update_gtfs():
         with db_connection() as connection, connection.cursor() as cursor:
             cursor.execute("SELECT COUNT(*) FROM bronze.gtfs_feed_run")
             has_feed_runs = cursor.fetchone()[0] > 0
+            cursor.execute(
+                "SELECT source_type FROM bronze.gtfs_feed_run WHERE is_current"
+            )
+            current_feed = cursor.fetchone()
         if not has_feed_runs:
             print("No GTFS version recorded; bootstrapping repository GTFS data")
             return {"action": "bootstrap"}
@@ -96,6 +100,10 @@ def update_gtfs():
         response.raise_for_status()
         new_last_modified = response.headers.get("Last-Modified")
         print(f"Current Last-Modified: {new_last_modified}")
+
+        if current_feed is None or current_feed[0] == "seed":
+            print("No downloaded GTFS version is active; refreshing from source")
+            return {"action": "download", "last_modified": new_last_modified}
 
         if LAST_MODIFIED_FILE.exists():
             old_last_modified = LAST_MODIFIED_FILE.read_text().strip()
