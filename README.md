@@ -103,6 +103,20 @@ docker compose exec dbt dbt test
 See the [dbt test files](dbt/tests/) for the SQL data tests. A successful run
 reports that the selected models and tests passed.
 
+### Streamlit
+
+After the Gold refresh succeeds, open <http://localhost:8501>. The
+**Gold reporting rows** count should be greater than zero. This page checks the
+connection to `gold.stop_arrival_stats`; it does not yet include analytical charts.
+Set `DASHBOARD_PORT` in `.env` if port 8501 is already in use.
+
+The sidebar discovers the three starter pages in `dashboard/pages/` automatically.
+Each contributor can own one page (Live Map, Business Question 1, or Business
+Question 2) without editing `dashboard/app.py`. Use `from db import query` for
+read-only PostgreSQL queries; pass filter values separately as parameters
+(`query(sql, (value,))` with a `%s` placeholder in the SQL). Rebuild after edits
+with `docker compose up -d --build dashboard`.
+
 ## Business queries
 
 > **Disclaimer:** The available data was collected over a short period. These

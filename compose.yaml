@@ -2,14 +2,14 @@ x-airflow-image: &airflow-image
   image: project18-airflow
   build:
     context: .
-    dockerfile: airflow.Dockerfile
+    dockerfile: docker/airflow.Dockerfile
 
 services:
   postgres:
     image: project18-postgres
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/postgres.Dockerfile
     command: ["postgres", "-c", "timezone=Europe/Tallinn"]
     env_file:
       - .env
@@ -74,7 +74,7 @@ services:
     image: project18-ridango-poller
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/postgres.Dockerfile
     command: ["python", "/app/src/poll_ridango.py"]
     environment:
       MONGO_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME:-project18}:${MONGO_INITDB_ROOT_PASSWORD:-project18}@mongodb:27017/?authSource=admin
@@ -93,7 +93,7 @@ services:
     image: project18-ridango-cleaner
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/postgres.Dockerfile
     command: ["python", "/app/src/clean_ridango.py"]
     environment:
       MONGO_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME:-project18}:${MONGO_INITDB_ROOT_PASSWORD:-project18}@mongodb:27017/?authSource=admin
@@ -119,7 +119,7 @@ services:
     image: project18-ridango-fact-generator
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/postgres.Dockerfile
     command: ["python", "/app/src/generate_stop_events.py"]
     environment:
       POSTGRES_HOST: postgres
@@ -246,7 +246,7 @@ services:
     image: project18-dbt
     build:
       context: .
-      dockerfile: dbt.Dockerfile
+      dockerfile: docker/dbt.Dockerfile
     container_name: project18-dbt
     volumes:
       - ./dbt:/dbt
@@ -261,6 +261,21 @@ services:
         condition: service_healthy
     tty: true
     stdin_open: true
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-project18}
+      POSTGRES_USER: ${POSTGRES_USER:-project18}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-project18}
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
