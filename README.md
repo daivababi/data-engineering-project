@@ -7,13 +7,15 @@ dags/       Airflow GTFS and Gold-mart DAGs
 dbt/        dbt models, snapshots, sources, and tests
 src/        Ridango poller, cleaner, and stop-event generator
 queries/    SQL answering the five business questions
-ddl/        PostgreSQL schema initialization
-data/seed/  Optional MongoDB seed data for an empty database
+ddl/        PostgreSQL schema migrations
+data/       Optional MongoDB seed data and raw data for an empty database
 ```
 
 ## Run instructions
 
 * Requirements: Docker Desktop with Docker Compose
+
+Download the source code from [Release Project-2](https://github.com/daivababi/data-engineering-project/releases/tag/Project-2) and extract the contents. Navigate to the extracted directory in a terminal.
 
 Copy the example configuration before the first start:
 
@@ -42,7 +44,7 @@ Open Airflow: <http://localhost:8081> — `admin@project18.com` / `project18`.
 
 1. Make sure the `ingest_gtfs`, `ingest_stops`, `update_gtfs` DAGs are unpaused.
 
-2. Make sure `update_gtfs` is running. If it isn't, trigger it manually. Wait for it to finish; should take about 2 mins.
+2. `update_gtfs` should have started automatically. Make sure it completes all tasks successfully (or skips them). If it didn't start automatically, trigger it manually. Wait for it to finish; it should take about 2 minutes.
 
 3. Unpause and trigger
 `build_stop_arrival_stats` and make sure it succeeds; it also runs automatically every 5 minutes.
@@ -86,13 +88,20 @@ SELECT * FROM gold.stop_arrival_stats LIMIT 20;
 
 ### dbt
 
-Run all dbt models and tests:
+Build the dbt models and run their associated tests:
 
 ```bash
 docker compose exec dbt dbt build
 ```
 
-Expected result: all models and tests pass.
+To run the tests separately (without rebuilding the models), use:
+
+```bash
+docker compose exec dbt dbt test
+```
+
+See the [dbt test files](dbt/tests/) for the SQL data tests. A successful run
+reports that the selected models and tests passed.
 
 ## Business queries
 
@@ -184,4 +193,5 @@ rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ![Dags](docs/screenshots/airflow/dags.png)
 ![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
 ![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png)
-![Dags](docs/screenshots/airflow/lineage_graph.png)
+![Lineage graph](docs/screenshots/airflow/lineage_graph.png)
+![Docker desktop](docs/screenshots/docker.png)
