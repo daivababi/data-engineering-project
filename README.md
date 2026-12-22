@@ -116,20 +116,12 @@ read-only PostgreSQL queries; pass filter values separately as parameters
 (`query(sql, (value,))` with a `%s` placeholder in the SQL). Rebuild after edits
 with `docker compose up -d --build dashboard`.
 
-The **Live Map** page uses Folium and OpenStreetMap tiles. It displays active GTFS
-stops from `silver.silver_stops` and recent valid bus positions from
-`silver.vehicle_observation`. The map refreshes every 15 seconds, matching the
-default Ridango polling interval (`POLL_INTERVAL_SECONDS`).
-
-Estimated speeds at or below 3 km/h are shown as stopped; speeds at or above 5 km/h are shown as driving; values in between are labeled “Slow / uncertain.” A stopped bus is matched to its nearest active GTFS stop only when it is within 25 metres. Buses with no reliable heading use a numbered dot instead of a directional arrow.
-
-Positions up to 60 seconds old count as fresh. Older positions are shown in gray
-for up to five minutes, then omitted. Marker colors show the most recent recorded
-stop-arrival delay for the bus's current trip, not a live delay or ETA: green is
-0–1 minutes, yellow is 2–5 minutes, red is 6 or more minutes, and gray means the
-delay is unknown or its arrival observation is more than 20 minutes old. Hover
-over a bus for its status, estimated speed and direction, nearest stop, last
-recorded stop, and delay.
+The **Live Map** shows recent bus positions and active GTFS stops, refreshing
+every 15 seconds. Markers show bus status; their colors represent the most
+recent recorded stop-arrival delay for the current trip, not a live ETA: green
+is 0–1 minutes, yellow 2–5, red 6+, and gray means stale or unknown. Hover over a
+bus for its status, next and last stop, speed, delay, and last update in
+Estonian local time. A table below the map summarizes the displayed buses.
 
 ## Business queries
 
