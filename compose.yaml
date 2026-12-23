@@ -26,11 +26,12 @@ services:
       retries: 10
 
   pgadmin:
-    image: elestio/pgadmin:REL-8_10
+    image: elestio/pgadmin:9.20
     env_file:
       - .env
     environment:
       PGADMIN_CONFIG_WTF_CSRF_ENABLED: 'False'
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: 'False'
     ports:
       - "${PGADMIN_PORT:-5050}:80"
     volumes:

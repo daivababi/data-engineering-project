@@ -14,7 +14,7 @@ from streamlit_folium import st_folium
 from db import query
 from st_aggrid import AgGrid, GridOptionsBuilder, JsCode
 
-MAP_HEIGHT = 420 
+MAP_HEIGHT = 460
 st.set_page_config(page_title="Tartu Bus Map", layout="wide")
 # Table under live map
 st.markdown(
@@ -239,7 +239,8 @@ def render_map():
             SELECT
                 schedule.trip_id AS gtfs_trip_id,
                 schedule.stop_sequence,
-                COALESCE(schedule.stop_name, 'Stop ' || schedule.stop_id) AS label
+                COALESCE(schedule.stop_name, 'Stop ' || schedule.stop_id) AS label,
+                schedule.route_name
             FROM silver.silver_trip_stop_schedule AS schedule
             JOIN silver.silver_stops AS stops
               ON stops.stop_id = schedule.stop_id
@@ -249,11 +250,11 @@ def render_map():
             """
             trip_stop_samples = pd.DataFrame(
                 query(route_stops_sql, (trip_ids,)),
-                columns=["gtfs_trip_id", "stop_sequence", "label"],
+                columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"],
             )
         else:
             trip_stop_samples = pd.DataFrame(
-                columns=["gtfs_trip_id", "stop_sequence", "label"]
+                columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"]
             )
     except psycopg2.Error:
         st.error(
@@ -304,6 +305,11 @@ def render_map():
         route_stops = trip_stop_samples[
             trip_stop_samples["gtfs_trip_id"] == bus.gtfs_trip_id
         ]
+        route_name = (
+            route_stops["route_name"].dropna().iloc[0]
+            if not route_stops.empty and route_stops["route_name"].notna().any()
+            else None
+        )
         next_stop = None
         if pd.notna(bus.last_stop_sequence):
             route_stops = route_stops[
@@ -356,6 +362,7 @@ def render_map():
                 "speed_kmh": speed_kmh,
                 "bearing": bearing,
                 "next_stop": next_stop,
+                "route_name": route_name,
             }
         )
 
@@ -444,18 +451,23 @@ def render_map():
         if bearing is not None:
             direction_text = f"{compass_direction(bearing)} ({bearing:.0f} deg)"
 
-        tooltip_parts = [
-            escape(bus.label),
-            f"Status: {escape(item['status'])}",
+        bus_display = (
+            f"{bus.label} ({item['route_name']})"
+            if item["route_name"]
+            else bus.label
+        )
 
+        tooltip_parts = [
+            escape(bus_display),
             "Delay at last stop: "
             + (
                 f"{item['delay_at_last_stop']} min"
                 if item["delay_at_last_stop"] is not None
                 else "No recent delay"
             ),
-             f"Last stop: {escape(str(item['last_stop_name'] or '-'))}",
-             "Next stop: " + escape(str(item["next_stop"] or "-"))
+            f"Last stop: {escape(str(item['last_stop_name'] or '-'))}",
+            "Next stop: " + escape(str(item["next_stop"] or "-")),
+            f"Status: {escape(item['status'])}"
             # f"Direction: {escape(direction_text)}",
         ]
         if item["speed_kmh"] is not None:
@@ -521,18 +533,21 @@ def render_map():
                 tooltip=tooltip,
             ).add_to(bus_layer)
 
+        bus_display = (f"{bus.label} ({item['route_name']})"
+            if item["route_name"]
+            else bus.label
+        )
         bus_table.append(
-            {
-                "Bus": bus.label,
+            {   
+                "Bus": bus_display,
+                "Delay at last stop (min)": item["delay_at_last_stop"],
+                "Last stop": item["last_stop_name"] or "-",
+                "Next stop": item["next_stop"] or "-",
                 "Status": item["status"],
                 #"Direction": direction_text,
-                "Next stop": item["next_stop"] or "-",
-                "Last stop": item["last_stop_name"] or "-",
-                "Delay at last stop (min)": item["delay_at_last_stop"],
-               # "Estimated speed (km/h)": (round(item["speed_kmh"], 1)
-                  #  if item["speed_kmh"] is not None
-                  #  else None
-               # ),
+                #"Estimated speed (km/h)": (round(item["speed_kmh"], 1)
+                  # if item["speed_kmh"] is not None
+                  # else None),
                 "Last update": last_update_text,
             }
         )
