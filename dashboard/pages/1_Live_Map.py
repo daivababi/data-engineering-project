@@ -2,24 +2,33 @@ from datetime import datetime, timezone
 from html import escape
 from math import atan2, cos, degrees, radians, sin, sqrt
 from zoneinfo import ZoneInfo
-
 import folium
 from branca.element import MacroElement
 from folium.plugins import Fullscreen
 from folium.template import Template
 import pandas as pd
 import psycopg2
+from psycopg2 import DatabaseError, OperationalError, ProgrammingError
 import streamlit as st
 from streamlit_folium import st_folium
 from db import query
 from st_aggrid import AgGrid, GridOptionsBuilder, JsCode
 
-MAP_HEIGHT = 460
+
+# -- Page configuration & layout styling
+
+MAP_HEIGHT = 440
 st.set_page_config(page_title="Tartu Bus Map", layout="wide")
-# Table under live map
+
+# Force the Streamlit Folium iframe to match MAP_HEIGHT consistently
 st.markdown(
     f"""
     <style>
+    /* Reduce empty space at the top of the page */
+    .block-container {{
+        padding-top: 1.5rem !important;
+        padding-bottom: 1rem !important;
+    }}
     iframe[title="streamlit_folium.st_folium"] {{
         height: {MAP_HEIGHT}px !important;
         min-height: {MAP_HEIGHT}px !important;
@@ -29,21 +38,22 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-FRESH_SECONDS = 60
-MAX_DISPLAY_AGE_SECONDS = 5 * 60
-MAP_HEIGHT = 420
-STATUS_MIN_SAMPLES = 1 # or 2 if you want to require at least two samples to determine speed and direction
-STATUS_MIN_SPAN_SECONDS = 10
-STOPPED_SPEED_KMH = 3
-DRIVING_SPEED_KMH = 5
-DELAY_MAX_AGE_SECONDS = 20 * 60
+# -- Constants & thresholds
+
+FRESH_SECONDS = 60                  # Buses older than 60s are marked "Stale"
+MAX_DISPLAY_AGE_SECONDS = 5 * 60    # Drop buses with no update in the last 5 minutes
+STATUS_MIN_SAMPLES = 1              # Set to 2 to require >=2 points for speed/bearing
+STATUS_MIN_SPAN_SECONDS = 10        # Minimum time gap needed to estimate speed reliably
+STOPPED_SPEED_KMH = 3               # <= 3 km/h is considered stopped
+DRIVING_SPEED_KMH = 5               # >= 5 km/h is considered actively driving
+DELAY_MAX_AGE_SECONDS = 20 * 60     # Ignore stop arrivals older than 20 minutes
 ESTONIA_TIMEZONE = ZoneInfo("Europe/Tallinn")
 
 DELAY_COLORS = {
-    "on_time": "#25854a",  # green
+    "on_time": "#25854a",   # green
     "moderate": "#e0a800",  # yellow
-    "severe": "#d93025",  # red
-    "unknown": "#737b84",  # gray
+    "severe": "#d93025",    # red
+    "unknown": "#737b84",   # gray
 }
 
 BUS_COLUMNS = [
@@ -62,6 +72,8 @@ BUS_COLUMNS = [
     "last_arrival_at",
 ]
 
+
+# -- Helper functions & map extensions
 
 def distance_and_bearing(start_lat, start_lon, end_lat, end_lon):
     """Return great-circle distance in meters and bearing clockwise from north."""
@@ -82,6 +94,7 @@ def distance_and_bearing(start_lat, start_lon, end_lat, end_lon):
 
 
 def delay_category(delay_minutes):
+    """Classify delay in minutes into on_time, moderate, severe, or unknown."""
     if pd.isna(delay_minutes):
         return "unknown"
     if delay_minutes <= 1:
@@ -92,11 +105,14 @@ def delay_category(delay_minutes):
 
 
 def compass_direction(bearing):
+    """Convert a numeric bearing (0-360 deg) into an 8-point compass label."""
     directions = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
     return directions[int((bearing + 22.5) // 45) % 8]
 
 
 class FullscreenFrameHeightReset(MacroElement):
+    """Invalidate Leaflet map size and reset iframe height when toggling fullscreen."""
+
     _template = Template(
         """
         {% macro script(this, kwargs) %}
@@ -122,9 +138,11 @@ class FullscreenFrameHeightReset(MacroElement):
         self.height = height
 
 
+# --Cached static data
+
 @st.cache_data(ttl=3600)
 def load_stops():
-    """Cache active GTFS stops for 1 hour so refreshes are faster."""
+    """Cache active GTFS stops for 1 hour so auto-refreshes stay fast."""
     sql = """
     SELECT
         COALESCE(stop_name, 'Stop ' || stop_id) AS label,
@@ -138,6 +156,8 @@ def load_stops():
     return pd.DataFrame(query(sql), columns=["label", "latitude", "longitude"])
 
 
+# -- Page header & sidebar controls
+
 st.title("Tartu Bus Map")
 st.caption(
     "Pointer = moving | Circle = stopped or unknown direction. "
@@ -148,12 +168,54 @@ st.caption(
 with st.sidebar:
     st.subheader("Map controls")
     auto_refresh = st.toggle("Auto-refresh buses (15s)", value=True)
+    dark_mode = st.toggle("Dark mode", value=False)
     if st.button("Refresh now", use_container_width=True):
         st.rerun()
 
+total_text_color = "#ffffff" if dark_mode else "#000000"
+
+if dark_mode:
+    st.markdown(
+        """
+        <style>
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+            background-color: #0e1117;
+            color: #fafafa;
+        }
+        [data-testid="stSidebar"] {
+            background-color: #161b22;
+            color: #fafafa;
+        }
+        h1, h2, h3, p, label, div[data-testid="stCaptionContainer"] {
+            color: #fafafa !important;
+        }
+        /* Fix "Refresh now" button in dark mode */
+        [data-testid="stSidebar"] button {
+            background-color: #262730 !important;
+            color: #fafafa !important;
+            border: 1px solid #444c56 !important;
+        }
+        [data-testid="stSidebar"] button:hover {
+            background-color: #363b42 !important;
+            border-color: #9ebaef !important;
+        }
+        /* Fix search input box in dark mode */
+        div[data-testid="stTextInput"] input {
+            background-color: #262730 !important;
+            color: #fafafa !important;
+            border: 1px solid #444c56 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+# -- Live map fragment (auto-refreshes every 15s when enabled)
 
 @st.fragment(run_every=15 if auto_refresh else None)
 def render_map():
+    # Fetch up to the 4 most recent valid observations per bus (within 5 min)
+    # and attach the latest recorded stop arrival delay for each bus's trip.
     sql = """
     WITH observation_history AS (
         SELECT
@@ -171,7 +233,7 @@ def render_map():
         FROM silver.vehicle_observation
         WHERE is_valid
           AND device_id IS NOT NULL
-          AND observed_at >= now() - interval '5 minutes'
+          AND observed_at >= now() - interval '5 minutes' -- Only fetch recent positions
           AND latitude IS NOT NULL
           AND longitude IS NOT NULL
     ),
@@ -230,9 +292,49 @@ def render_map():
     WHERE history.sample_rank <= 4
     """
 
+    # --- Load stops independently (non-fatal: map still works without stops) ---
+    stops = pd.DataFrame(columns=["label", "latitude", "longitude"])
+    stops_error = None
     try:
         stops = load_stops()
+    except OperationalError:
+        stops_error = (
+            "Cannot connect to the database to load bus stops. "
+            "Showing buses only if available."
+        )
+    except ProgrammingError as e:
+        stops_error = f"Stop data query error (check `silver.silver_stops` schema): {e}"
+    except Exception as e:
+        stops_error = f"Unexpected error loading bus stops: {e}"
+
+    # ---  Load live buses (fatal: use `return` so only this fragment stops) ---
+    try:
         bus_samples = pd.DataFrame(query(sql), columns=BUS_COLUMNS)
+    except OperationalError:
+        st.error(
+            "Database connection failed. PostgreSQL may be offline, unreachable, "
+            "or rejecting credentials. Please try again in a moment."
+        )
+        return
+    except ProgrammingError:
+        st.error(
+            "Database schema mismatch while loading bus observations. "
+            "Verify that `silver.vehicle_observation` and `silver.observed_stop_arrival` exist."
+        )
+        return
+    except DatabaseError as e:
+        st.error(f"Database error while fetching live buses: {e}")
+        return
+    except Exception as e:
+        st.error(f"Unexpected error while loading bus data: {e}")
+        return
+
+    # --- Load trip-stop schedules (non-fatal: used for 'Next stop' & route names) ---
+    trip_stop_samples = pd.DataFrame(
+        columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"]
+    )
+    schedule_error = None
+    try:
         trip_ids = bus_samples["gtfs_trip_id"].dropna().unique().tolist()
         if trip_ids:
             route_stops_sql = """
@@ -252,18 +354,36 @@ def render_map():
                 query(route_stops_sql, (trip_ids,)),
                 columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"],
             )
-        else:
-            trip_stop_samples = pd.DataFrame(
-                columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"]
-            )
-    except psycopg2.Error:
-        st.error(
-            "Could not load map data. Check PostgreSQL and confirm that the GTFS "
-            "stops, trip-stop schedules, vehicle observations, and observed stop "
-            "arrivals are available."
+    except Exception:
+        schedule_error = (
+            "Route schedules could not be loaded. 'Next stop' and route names may be missing."
         )
-        st.stop()
 
+    # ---  Distinguish between an empty database and an outdated data feed ---
+    if bus_samples.empty:
+        try:
+            last_row = query(
+                "SELECT MAX(observed_at) FROM silver.vehicle_observation WHERE is_valid"
+            )
+            last_seen = last_row[0][0] if last_row and last_row[0][0] is not None else None
+        except Exception:
+            last_seen = None
+
+        if last_seen is None:
+            st.info(
+                "No bus data has been loaded into the database yet. "
+                "Waiting for the first update..."
+            )
+        else:
+            last_seen_local = last_seen.astimezone(ESTONIA_TIMEZONE)
+            age_minutes = int((datetime.now(timezone.utc) - last_seen).total_seconds() // 60)
+            st.warning(
+                f"Live bus data is outdated. No valid observations in the last 5 minutes. "
+                f"Last recorded bus update was at **{last_seen_local.strftime('%Y-%m-%d %H:%M:%S')}** "
+                f"({age_minutes} min ago)."
+            )
+
+    # ---  Process bus positions, delays, speeds, and headings ---
     latest_buses = (
         bus_samples.sort_values("observed_at", ascending=False)
         .drop_duplicates("device_id")
@@ -272,10 +392,15 @@ def render_map():
     now = datetime.now(timezone.utc)
     map_buses = []
     for bus in latest_buses.itertuples(index=False):
+        # Skip rows with missing timestamps or coordinates to avoid runtime crashes
+        if pd.isna(bus.observed_at) or pd.isna(bus.latitude) or pd.isna(bus.longitude):
+            continue
+
         age_seconds = max(0, (now - bus.observed_at.to_pydatetime()).total_seconds())
         if age_seconds > MAX_DISPLAY_AGE_SECONDS:
             continue
 
+        # Default to gray/unknown unless a recent stop arrival delay is available
         color = DELAY_COLORS["unknown"]
         delay_kind = "unknown"
         last_stop_name = (
@@ -293,6 +418,7 @@ def render_map():
             color = DELAY_COLORS[delay_kind]
             delay_at_last_stop = bus.delay_minutes
 
+        # History slice for this bus's current trip (used to estimate speed & bearing)
         history = bus_samples[
             (bus_samples["device_id"] == bus.device_id)
             & (bus_samples["gtfs_trip_id"] == bus.gtfs_trip_id)
@@ -302,6 +428,8 @@ def render_map():
         status = "Unknown"
         speed_kmh = None
         bearing = None
+
+        # Look up route name and next stop from the GTFS trip schedule
         route_stops = trip_stop_samples[
             trip_stop_samples["gtfs_trip_id"] == bus.gtfs_trip_id
         ]
@@ -318,6 +446,7 @@ def render_map():
             if not route_stops.empty:
                 next_stop = route_stops.iloc[0]["label"]
 
+        # -- Determine movement status and bearing from oldest vs. newest sample
         if age_seconds > FRESH_SECONDS:
             status = "Stale"
             color = DELAY_COLORS["unknown"]
@@ -340,7 +469,7 @@ def render_map():
                     bearing = None
                 elif speed_kmh >= DRIVING_SPEED_KMH:
                     status = "Driving"
-                    if distance < 5:
+                    if distance < 5:  # Ignore GPS jitter under 5 meters
                         bearing = None
                 else:
                     status = "Slow / uncertain"
@@ -366,6 +495,7 @@ def render_map():
             }
         )
 
+    # ---  Display KPI summary metrics & non-fatal warnings ---
     total_count = len(map_buses)
     fresh_count = sum(b["age_seconds"] <= FRESH_SECONDS for b in map_buses)
     on_time_count = sum(b["color"] == DELAY_COLORS["on_time"] for b in map_buses)
@@ -378,7 +508,7 @@ def render_map():
         ("Delayed 2–5 min", moderate_count, DELAY_COLORS["moderate"]),
         ("Delayed 6+ min", severe_count, DELAY_COLORS["severe"]),
         ("Unknown / stale", other_count, DELAY_COLORS["unknown"]),
-        ("Total", f"{total_count}", "#000000"),
+        ("Total", f"{total_count}", total_text_color),
     ]
     for column, (label, value, color) in zip(st.columns(5), metric_values):
         column.markdown(
@@ -389,13 +519,25 @@ def render_map():
             unsafe_allow_html=True,
         )
 
-    st.caption(f"Last updated: {datetime.now().strftime('%H:%M:%S')}")
+    st.caption(f"Last updated: {datetime.now(ESTONIA_TIMEZONE).strftime('%d %b %Y %H:%M:%S')}")
+    if stops_error:
+        st.warning(stops_error)
+    elif stops.empty:
+        st.warning("No active GTFS stops are available in the database.")
 
-    if fresh_count == 0:
-        st.info("No fresh bus locations right now. Stale locations are gray.")
-    if stops.empty:
-        st.warning("No active GTFS stops are available.")
+    if schedule_error:
+        st.caption(f"Notice: {schedule_error}")
 
+    if total_count > 0 and fresh_count == 0:
+        st.warning(
+            "All displayed bus locations are stale (older than 60 seconds) and shown in gray."
+        )
+    elif total_count > 0 and other_count == total_count:
+        st.info(
+            "Live buses are shown, but delay or direction data is currently unavailable for them."
+        )
+
+    # ---  Build Folium map layers & bus markers ---
     map_view = folium.Map(
         location=[58.378, 26.729],
         zoom_start=13,
@@ -404,7 +546,7 @@ def render_map():
         height=MAP_HEIGHT,
     )
 
-    # Base layers: Street Map & Satellite
+    # Base map layers: Street Map & Satellite (always keep original colors)
     folium.TileLayer(
         tiles="OpenStreetMap",
         name="Street Map",
@@ -417,7 +559,7 @@ def render_map():
         show=False,
     ).add_to(map_view)
 
-    # Fullscreen button
+    # Fullscreen control with automatic height reset
     Fullscreen(
         position="topleft",
         title="Expand map",
@@ -429,18 +571,20 @@ def render_map():
     stop_layer = folium.FeatureGroup(name="Bus stops", show=True)
     bus_layer = folium.FeatureGroup(name="Buses", show=True)
 
+    # Draw bus stops as small blue dots
     for stop in stops.itertuples(index=False):
         folium.CircleMarker(
             location=[stop.latitude, stop.longitude],
             radius=3,
-            color="#1769aa",  # blue
+            color="#1769aa",  # blue border
             weight=1,
             fill=True,
-            fill_color="#42a5f5",  # blue
+            fill_color="#42a5f5",  # blue fill
             fill_opacity=0.9,
             tooltip=escape(stop.label),
         ).add_to(stop_layer)
 
+    # Draw buses and collect rows for the overview table below the map
     bus_table = []
     for item in map_buses:
         bus = item["bus"]
@@ -457,6 +601,7 @@ def render_map():
             else bus.label
         )
 
+        # Build sticky hover tooltip HTML
         tooltip_parts = [
             escape(bus_display),
             "Delay at last stop: "
@@ -467,7 +612,7 @@ def render_map():
             ),
             f"Last stop: {escape(str(item['last_stop_name'] or '-'))}",
             "Next stop: " + escape(str(item["next_stop"] or "-")),
-            f"Status: {escape(item['status'])}"
+            f"Status: {escape(item['status'])}",
             # f"Direction: {escape(direction_text)}",
         ]
         if item["speed_kmh"] is not None:
@@ -479,11 +624,12 @@ def render_map():
         tooltip_parts.append(f"Last update: {escape(last_update_text)}")
         tooltip = folium.Tooltip("<br>".join(tooltip_parts), sticky=True)
 
+        # Use dark text on yellow icons for readability; white on all others
         text_color = "#111111" if item["color"] == DELAY_COLORS["moderate"] else "#ffffff"
         font_size = 11 if len(route_text) <= 2 else 9
 
         if bearing is not None:
-            # Moving bus: single teardrop pointer rotated by bearing
+            # Moving bus: teardrop pointer rotated by bearing
             icon_html = (
                 '<svg width="36" height="36" viewBox="0 0 36 36" '
                 'xmlns="http://www.w3.org/2000/svg" '
@@ -533,40 +679,42 @@ def render_map():
                 tooltip=tooltip,
             ).add_to(bus_layer)
 
-        bus_display = (f"{bus.label} ({item['route_name']})"
-            if item["route_name"]
-            else bus.label
-        )
         bus_table.append(
-            {   
+            {
                 "Bus": bus_display,
                 "Delay at last stop (min)": item["delay_at_last_stop"],
                 "Last stop": item["last_stop_name"] or "-",
                 "Next stop": item["next_stop"] or "-",
                 "Status": item["status"],
-                #"Direction": direction_text,
-                #"Estimated speed (km/h)": (round(item["speed_kmh"], 1)
-                  # if item["speed_kmh"] is not None
-                  # else None),
+                # "Direction": direction_text,
+                # "Estimated speed (km/h)": (round(item["speed_kmh"], 1)
+                #   if item["speed_kmh"] is not None
+                #   else None),
                 "Last update": last_update_text,
             }
         )
 
+    # Render map with fallback message if Streamlit-Folium fails
     stop_layer.add_to(map_view)
-    st_folium(
-        map_view,
-        key="tartu_live_map",
-        height=MAP_HEIGHT,
-        use_container_width=True,
-        returned_objects=[],
-        feature_group_to_add=bus_layer,
-        layer_control=folium.LayerControl(collapsed=False),
-    )
+    try:
+        st_folium(
+            map_view,
+            key="tartu_live_map",
+            height=MAP_HEIGHT,
+            use_container_width=True,
+            returned_objects=[],
+            feature_group_to_add=bus_layer,
+            layer_control=folium.LayerControl(collapsed=False),
+        )
+    except Exception as e:
+        st.error(f"Could not render the map widget: {e}")
 
+    # ---  Render searchable overview table below the map ---
     st.subheader("Bus status overview")
     if bus_table:
         bus_table_df = pd.DataFrame(bus_table)
 
+        # Case-insensitive full-row search filter
         search_query = st.text_input(
             "Search table",
             placeholder="Search bus, status, stop, delay...",
@@ -581,47 +729,91 @@ def render_map():
 
         bus_table_df.insert(0, "No.", range(1, len(bus_table_df) + 1))
 
-        gb = GridOptionsBuilder.from_dataframe(bus_table_df)
-        gb.configure_default_column(
-            wrapHeaderText=True,
-            autoHeaderHeight=True,
-            filter=False,
-            suppressMenu=True,
-            suppressHeaderMenuButton=True,
-            sortable=True,
-            resizable=True,
-        )
-        gb.configure_column("Next stop", minWidth=140)
-        gb.configure_column("Last stop", minWidth=140)
-        gb.configure_column("Last update", minWidth=165)
-        gb.configure_column(
-            "No.",
-            width=60,
-            pinned="left",
-            sortable=False,
-            filter=False,
-            suppressMenu=True,
-            suppressHeaderMenuButton=True,
-            valueGetter=JsCode(
-                "function(params) { return params.node.rowIndex + 1; }"
-            ),
-        )
-        gb.configure_grid_options(
-            onSortChanged=JsCode(
-                "function(e) { e.api.refreshCells({ columns: ['No.'], force: true }); }"
+        try:
+            gb = GridOptionsBuilder.from_dataframe(bus_table_df)
+            gb.configure_default_column(
+                wrapHeaderText=True,
+                autoHeaderHeight=True,
+                filter=False,
+                suppressMenu=True,
+                suppressHeaderMenuButton=True,
+                sortable=True,
+                resizable=True,
             )
-        )
-        grid_options = gb.build()
+            gb.configure_column("Next stop", minWidth=140)
+            gb.configure_column("Last stop", minWidth=140)
+            gb.configure_column("Last update", minWidth=165)
+            # Keep the "No." column numbered 1..N dynamically after sorting
+            gb.configure_column(
+                "No.",
+                width=60,
+                pinned="left",
+                sortable=False,
+                filter=False,
+                suppressMenu=True,
+                suppressHeaderMenuButton=True,
+                valueGetter=JsCode(
+                    "function(params) { return params.node.rowIndex + 1; }"
+                ),
+            )
+            gb.configure_grid_options(
+                onSortChanged=JsCode(
+                    "function(e) { e.api.refreshCells({ columns: ['No.'], force: true }); }"
+                )
+            )
+            grid_options = gb.build()
 
-        AgGrid(
-            bus_table_df,
-            gridOptions=grid_options,
-            fit_columns_on_grid_load=True,
-            theme="streamlit",
-            key="bus_status_overview",
-            height=320,
-            allow_unsafe_jscode=True,
-        )
+            grid_custom_css = (
+                {
+                    ".ag-root-wrapper": {
+                        "background-color": "#0e1117 !important",
+                        "color": "#fafafa !important",
+                        "border-color": "#30363d !important",
+                    },
+                    ".ag-header": {
+                        "background-color": "#161b22 !important",
+                        "border-bottom": "1px solid #30363d !important",
+                    },
+                    ".ag-header-cell-text": {
+                        "color": "#fafafa !important",
+                    },
+                    ".ag-row": {
+                        "background-color": "#0e1117 !important",
+                        "color": "#fafafa !important",
+                        "border-bottom": "1px solid #21262d !important",
+                    },
+                    ".ag-row-odd": {
+                        "background-color": "#161b22 !important",
+                    },
+                    ".ag-row-hover": {
+                        "background-color": "#21262d !important",
+                    },
+                    ".ag-cell": {
+                        "color": "#fafafa !important",
+                    },
+                }
+                if dark_mode
+                else None
+            )
+
+            AgGrid(
+                bus_table_df,
+                gridOptions=grid_options,
+                fit_columns_on_grid_load=True,
+                theme="streamlit",
+                custom_css=grid_custom_css,
+                key=f"bus_status_overview_{dark_mode}",
+                height=320,
+                allow_unsafe_jscode=True,
+            )
+        except Exception as e:
+            # Fall back to native Streamlit dataframe if AgGrid fails to render
+            st.warning(f"Interactive table failed to load ({e}). Showing basic table instead.")
+            st.dataframe(bus_table_df, use_container_width=True, hide_index=True)
+        except Exception as e:
+            # Fall back to native Streamlit dataframe if AgGrid fails to render
+            st.warning(f"Interactive table failed to load ({e}). Showing basic table instead.")
+            st.dataframe(bus_table_df, use_container_width=True, hide_index=True)
     else:
         st.info("No buses are currently available for the overview.")
 
