@@ -666,6 +666,7 @@ def render_map():
         )
 
     # Render map with fallback message if Streamlit-Folium fails
+    
     stop_layer.add_to(map_view)
     try:
         st_folium(
@@ -681,6 +682,7 @@ def render_map():
         st.error(f"Could not render the map widget: {e}")
 
     # --- Render searchable overview table below the map ---
+
     st.subheader("Bus status overview")
     if bus_table:
         bus_table_df = pd.DataFrame(bus_table)
@@ -688,21 +690,27 @@ def render_map():
         # Case-insensitive full-row search filter
         search_query = st.text_input(
             "Search table",
-            placeholder="Search bus, status, stop, delay...",
+            placeholder="Search bus, status, stop, delay (separate multiple with commas, e.g. bus 1, bus 11)...",
             key="bus_table_search",
             label_visibility="collapsed",
         )
 
         if search_query:
-            q = search_query.strip()
-            escaped_q = re.escape(q)
-            # If the query ends with a digit (e.g. "bus 1", "1"), enforce a word boundary
-            # so "bus 1" won't match "Bus 11", "Bus 12", or "Bus 13".
-            pattern = rf"\b{escaped_q}\b" if q[-1].isdigit() else escaped_q
-            mask = bus_table_df.astype(str).apply(
-                lambda col: col.str.contains(pattern, case=False, na=False, regex=True)
-            ).any(axis=1)
-            bus_table_df = bus_table_df[mask]
+            terms = [t.strip() for t in search_query.split(",") if t.strip()]
+            if terms:
+                patterns = [
+                    # If the term ends with a digit (e.g. "bus 1", "1"), enforce a word boundary
+                    # so "bus 1" won't match "Bus 11", "Bus 12", or "Bus 13".
+                    rf"\b{re.escape(t)}\b" if t[-1].isdigit() else re.escape(t)
+                    for t in terms
+                ]
+                pattern = "|".join(patterns)
+                mask = bus_table_df.astype(str).apply(
+                    lambda col: col.str.contains(
+                        pattern, case=False, na=False, regex=True
+                    )
+                ).any(axis=1)
+                bus_table_df = bus_table_df[mask]
 
         bus_table_df.insert(0, "No.", range(1, len(bus_table_df) + 1))
 
