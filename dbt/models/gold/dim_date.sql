@@ -1,8 +1,21 @@
-{{ config(materialized='table', schema='gold') }}
+{{
+    config(
+        materialized='table',
+        schema='gold',
+        post_hook=[
+            "ALTER TABLE {{ this }} ADD CONSTRAINT pk_dim_date_{{ invocation_id.replace('-', '')[:8] }} PRIMARY KEY (date_key)"
+        ]
+    )
+}}
 
 WITH service_dates AS (
     SELECT DISTINCT service_date AS full_date
     FROM {{ ref('silver_service_dates') }}
+
+    UNION
+
+    SELECT DISTINCT service_date
+    FROM {{ source('silver', 'observed_stop_arrival') }}
 )
 SELECT
     TO_CHAR(full_date, 'YYYYMMDD')::integer AS date_key,

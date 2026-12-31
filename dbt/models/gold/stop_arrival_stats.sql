@@ -1,52 +1,51 @@
 {{
     config(
         materialized='table',
-        schema='gold'
+        schema='gold',
+        post_hook=[
+            "ALTER TABLE {{ this }} ADD CONSTRAINT pk_stop_arrival_stats_{{ invocation_id.replace('-', '')[:8] }} PRIMARY KEY (date_key, stop_key, line_no, hour_of_day)",
+            "ALTER TABLE {{ this }} ADD CONSTRAINT fk_stop_arrival_stats_date_{{ invocation_id.replace('-', '')[:8] }} FOREIGN KEY (date_key) REFERENCES {{ ref('dim_date') }} (date_key)",
+            "ALTER TABLE {{ this }} ADD CONSTRAINT fk_stop_arrival_stats_stop_{{ invocation_id.replace('-', '')[:8] }} FOREIGN KEY (stop_key) REFERENCES {{ ref('dim_stop') }} (stop_key)"
+        ]
     )
 }}
 
-WITH observed AS (
+WITH base AS (
     SELECT
-        line_no,
-        stop_id,
-        stop_name,
-        service_date,
-        EXTRACT(HOUR FROM scheduled_arrival) AS hour_of_day,
-        delay_minutes,
-        scheduled_arrival,
-        actual_arrival
-    FROM {{ source('silver', 'observed_stop_arrival') }}
-    WHERE delay_minutes >= 0
-      AND line_no IS NOT NULL
-      AND stop_id IS NOT NULL
-),
-
-aggregated AS (
-    SELECT
+        date_key,
+        stop_key,
         line_no,
         stop_id,
         stop_name,
         service_date AS date,
-        hour_of_day,
-        COUNT(*) AS total_arrivals,
-        SUM(delay_minutes)::bigint AS total_delay_minutes,
-        SUM(CASE WHEN delay_minutes <= 1 THEN 1 ELSE 0 END) AS on_time_arrivals,
-        SUM(CASE WHEN delay_minutes BETWEEN 2 AND 5 THEN 1 ELSE 0 END)
-            AS moderate_delay_arrivals,
-        SUM(CASE WHEN delay_minutes >= 6 THEN 1 ELSE 0 END)
-            AS severe_delay_arrivals,
-        ROUND(AVG(delay_minutes), 2) AS avg_delay_minutes,
-        ROUND(
-            100.0 * SUM(CASE WHEN delay_minutes <= 1 THEN 1 ELSE 0 END) / COUNT(*), 2) 
-            AS on_time_pct,
-        ROUND(
-            100.0 * SUM(CASE WHEN delay_minutes BETWEEN 2 AND 5 THEN 1 ELSE 0 END) / COUNT(*), 2) 
-            AS moderate_delay_pct,
-        ROUND(
-            100.0 * SUM(CASE WHEN delay_minutes >= 6 THEN 1 ELSE 0 END) / COUNT(*), 2)
-            AS severe_delay_pct
-    FROM observed
-    GROUP BY line_no, stop_id, stop_name, service_date, hour_of_day
+        EXTRACT(HOUR FROM scheduled_arrival)::integer AS hour_of_day,
+        delay_minutes
+    FROM {{ ref('fact_stop_arrival') }}
 )
 
-SELECT * FROM aggregated
+SELECT
+    date_key,
+    stop_key,
+    line_no,
+    stop_id,
+    stop_name,
+    date,
+    hour_of_day,
+    COUNT(*)::bigint AS total_arrivals,
+    SUM(delay_minutes)::bigint AS total_delay_minutes,
+    COUNT(*) FILTER (WHERE delay_minutes <= 1)::bigint AS on_time_arrivals,
+    COUNT(*) FILTER (WHERE delay_minutes >= 2 AND delay_minutes <= 5)::bigint AS moderate_delay_arrivals,
+    COUNT(*) FILTER (WHERE delay_minutes >= 6)::bigint AS severe_delay_arrivals,
+    ROUND(AVG(delay_minutes)::numeric, 2) AS avg_delay_minutes,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE delay_minutes <= 1) / NULLIF(COUNT(*), 0), 2) AS on_time_pct,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE delay_minutes >= 2 AND delay_minutes <= 5) / NULLIF(COUNT(*), 0), 2) AS moderate_delay_pct,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE delay_minutes >= 6) / NULLIF(COUNT(*), 0), 2) AS severe_delay_pct
+FROM base
+GROUP BY
+    date_key,
+    stop_key,
+    line_no,
+    stop_id,
+    stop_name,
+    date,
+    hour_of_day

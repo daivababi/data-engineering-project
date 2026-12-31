@@ -94,7 +94,7 @@ Build the dbt models and run their associated tests:
 docker compose exec dbt dbt build
 ```
 
-To run the tests separately (without rebuilding the models), use:
+To run the tests separately without rebuilding the models (when the models exists), use:
 
 ```bash
 docker compose exec dbt dbt test
@@ -209,9 +209,9 @@ data. To also remove generated local runtime artifacts, run:
 rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ```
 
-## Checkpoint 2 evidence
-![Dags](docs/screenshots/airflow/dags.png)
-![Dag update_gtfs](docs/screenshots/airflow/dag_update_gtfs.png)
-![Dag build_stop_arrival_stats](docs/screenshots/airflow/dag_build_stop_arrival_stats.png)
-![Lineage graph](docs/screenshots/airflow/lineage_graph.png)
-![Docker desktop](docs/screenshots/docker.png)
+## Checkpoint 3 evidence
+
+![Docker v3](docs/screenshots/docker_v3.png)
+![Schema v3 ](docs/screenshots/gold_schema_v3.png)
+![Live map 1 v3 ](docs/screenshots/dashboard/Live_Map_1.png)
+![Live map 2 v3 ](docs/screenshots/dashboard/Live_Map_3_satellite_.png)

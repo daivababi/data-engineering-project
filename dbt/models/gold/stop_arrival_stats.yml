@@ -1,10 +1,24 @@
+version: 2
+
 models:
   - name: stop_arrival_stats
     description: >
-      Aggregated stop arrival statistics for the dashboard.
-      Grain: one row per line + stop + service date + scheduled hour.
-      Built from the fact table silver.observed_stop_arrival.
+      Aggregated stop arrival statistics for the dashboard, derived from
+      fact_stop_arrival. Grain: one row per line + stop version + service date
+      + scheduled hour.
     columns:
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: stop_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_stop')
+              field: stop_key
       - name: line_no
         description: "Bus line number."
         tests:

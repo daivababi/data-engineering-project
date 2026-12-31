@@ -3,13 +3,16 @@ version: 2
 models:
   - name: dim_stop
     description: >
-      SCD Type 2 dimension sourced from dbt snapshots for Tartu city bus stops.
-      Grain: one row per stop_id per validity period.
+      Historical stop dimension from every ingested GTFS feed version.
+      Grain: one row per stop_id per file_version.
     columns:
       - name: stop_key
-        description: "Unique snapshot version key."
+        description: "Deterministic surrogate key derived from file_version and stop_id."
         tests:
           - unique
+          - not_null
+      - name: file_version
+        tests:
           - not_null
       - name: stop_id
         description: "Natural key from the source stop registry."
@@ -27,15 +30,7 @@ models:
         description: "WGS84 longitude of the stop."
         tests:
           - not_null
-      - name: valid_from_date_key
-        description: "FK to dim_date.date_key — first date this version is valid."
-        tests:
-          - not_null
-      - name: valid_to_date_key
-        description: "FK to dim_date.date_key — last date this version is valid; 99991231 means open-ended."
-        tests:
-          - not_null
-      - name: is_current
-        description: "TRUE for the currently active version of the stop."
+      - name: is_active
+        description: "Whether this stop is active in this GTFS feed version."
         tests:
           - not_null

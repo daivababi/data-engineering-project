@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: fact_stop_arrival
+    description: >
+      One row per observed stop arrival, linked to the date, stop and trip
+      dimensions matching the arrival's GTFS feed version.
+    columns:
+      - name: arrival_key
+        description: "Source arrival event identifier and fact primary key."
+        tests:
+          - unique
+          - not_null
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: stop_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_stop')
+              field: stop_key
+      - name: trip_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_trip')
+              field: trip_key
+      - name: delay_minutes
+        tests:
+          - not_null
