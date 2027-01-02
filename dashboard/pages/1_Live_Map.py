@@ -10,6 +10,7 @@ from folium.plugins import Fullscreen
 from folium.template import Template
 import pandas as pd
 from psycopg2 import DatabaseError, OperationalError, ProgrammingError
+from psycopg2.errors import UndefinedTable
 import streamlit as st
 from streamlit_folium import st_folium
 from db import query
@@ -69,6 +70,7 @@ BUS_COLUMNS = [
     "last_stop_sequence",
     "delay_minutes",
     "last_arrival_at",
+    "gtfs_file_version",
 ]
 
 
@@ -158,16 +160,12 @@ def load_stops():
 # -- Page header & sidebar controls
 
 st.title("Tartu Bus Map")
-st.caption(
-    "Pointer = moving | Circle = stopped or unknown direction. "
-    "Green: on time (0–1 min) | Yellow: moderate (2–5 min) | "
-    "Red: severe (6+ min) | Gray: unknown or stale."
-)
 
 with st.sidebar:
     st.subheader("Map controls")
     auto_refresh = st.toggle("Auto-refresh buses (15s)", value=True)
     if st.button("Refresh now", use_container_width=True):
+        load_stops.clear()
         st.rerun()
 
 
@@ -187,12 +185,16 @@ def render_map():
             gtfs_trip_id,
             latitude,
             longitude,
+            gtfs_file_version,
             ROW_NUMBER() OVER (
                 PARTITION BY device_id
                 ORDER BY observed_at DESC, source_poll_id DESC, source_item_index DESC
             ) AS sample_rank
-        FROM silver.vehicle_observation
-        WHERE is_valid
+    FROM silver.vehicle_observation
+        WHERE (
+            is_valid
+            OR validation_error = 'gtfs_trip_id matched 0 trips; expected 1'
+        )
           AND device_id IS NOT NULL
           AND observed_at >= now() - interval '5 minutes' -- Only fetch recent positions
           AND latitude IS NOT NULL
@@ -236,6 +238,7 @@ def render_map():
         history.route_short_name AS route,
         history.service_date,
         history.gtfs_trip_id,
+        history.gtfs_file_version,
         delay.stop_name AS last_stop_name,
         delay.stop_sequence AS last_stop_sequence,
         delay.delay_minutes,
@@ -257,36 +260,54 @@ def render_map():
     stops_error = None
     try:
         stops = load_stops()
+    except UndefinedTable:
+        stops_error = (
+            "Run 'build_stop_arrival_stats' in Airflow, then refresh this page."
+        )
     except OperationalError:
         stops_error = (
-            "Cannot connect to the database to load bus stops. "
+            "Could not connect to the database to load bus stops. "
             "Showing buses only if available."
         )
-    except ProgrammingError as e:
-        stops_error = f"Stop data query error (check `silver.silver_stops` schema): {e}"
-    except Exception as e:
-        stops_error = f"Unexpected error loading bus stops: {e}"
+    except ProgrammingError:
+        stops_error = (
+            "Could not read bus stop data due to a table mismatch. "
+            "Run the latest dbt models, then refresh."
+        )
+    except DatabaseError:
+        stops_error = "Could not load bus stops from PostgreSQL right now."
+    except Exception:
+        stops_error = "Something went wrong while loading bus stops."
 
     # --- Load live buses (fatal: use `return` so only this fragment stops) ---
     try:
         bus_samples = pd.DataFrame(query(sql), columns=BUS_COLUMNS)
+    except UndefinedTable:
+        st.warning(
+            "Live bus tables have not been built yet. "
+            "Run your bus ingestion / Silver pipeline in Airflow, then refresh."
+        )
+        return
     except OperationalError:
         st.error(
-            "Database connection failed. PostgreSQL may be offline, unreachable, "
-            "or rejecting credentials. Please try again in a moment."
+            "Could not connect to PostgreSQL. "
+            "Check that the database is running and your connection settings are correct, then refresh."
         )
         return
     except ProgrammingError:
         st.error(
-            "Database schema mismatch while loading bus observations. "
-            "Verify that `silver.vehicle_observation` and `silver.observed_stop_arrival` exist."
+            "Could not read live bus data due to a table or column mismatch. "
+            "Run the latest dbt models, then refresh."
         )
         return
-    except DatabaseError as e:
-        st.error(f"Database error while fetching live buses: {e}")
+    except DatabaseError:
+        st.error(
+            "Could not read live bus data from PostgreSQL. "
+            "Please try refreshing in a moment."
+        )
         return
-    except Exception as e:
-        st.error(f"Unexpected error while loading bus data: {e}")
+    except Exception:
+        st.error("Something went wrong while loading live bus data. Please try again.")
         return
 
     # --- Load trip-stop schedules (non-fatal: used for 'Next stop' & route names) ---
@@ -295,35 +316,57 @@ def render_map():
     )
     schedule_error = None
     try:
-        trip_ids = bus_samples["gtfs_trip_id"].dropna().unique().tolist()
-        if trip_ids:
+        trip_keys = (
+            bus_samples[["gtfs_trip_id", "gtfs_file_version"]]
+            .dropna()
+            .drop_duplicates()
+        )
+        if not trip_keys.empty:
+            trip_ids = trip_keys["gtfs_trip_id"].tolist()
+            file_versions = trip_keys["gtfs_file_version"].tolist()
             route_stops_sql = """
             SELECT
-                schedule.trip_id AS gtfs_trip_id,
-                schedule.stop_sequence,
-                COALESCE(schedule.stop_name, 'Stop ' || schedule.stop_id) AS label,
-                schedule.route_name
-            FROM silver.silver_trip_stop_schedule AS schedule
-            JOIN silver.silver_stops AS stops
-              ON stops.stop_id = schedule.stop_id
-             AND stops.is_active
-            WHERE schedule.trip_id = ANY(%s)
-            ORDER BY schedule.trip_id, schedule.stop_sequence
+                st.trip_id AS gtfs_trip_id,
+                st.stop_sequence,
+                COALESCE(s.stop_name, 'Stop ' || st.stop_id) AS label,
+                r.route_long_name AS route_name
+            FROM silver.silver_historical_stop_times AS st
+            JOIN silver.silver_historical_stops AS s
+              ON s.stop_id = st.stop_id
+             AND s.file_version = st.file_version
+            JOIN silver.silver_historical_trips AS t
+              ON t.trip_id = st.trip_id
+             AND t.file_version = st.file_version
+            LEFT JOIN silver.silver_historical_routes AS r
+              ON r.route_id = t.route_id
+             AND r.file_version = t.file_version
+            JOIN unnest(%s::text[], %s::text[]) AS k(trip_id, file_version)
+              ON st.trip_id = k.trip_id
+             AND st.file_version = k.file_version
+            ORDER BY st.trip_id, st.stop_sequence
             """
             trip_stop_samples = pd.DataFrame(
-                query(route_stops_sql, (trip_ids,)),
+                query(route_stops_sql, (trip_ids, file_versions)),
                 columns=["gtfs_trip_id", "stop_sequence", "label", "route_name"],
             )
+    except UndefinedTable:
+        schedule_error = (
+            "Trip schedules have not been built yet, so 'Next stop' and route names are hidden."
+        )
     except Exception:
         schedule_error = (
-            "Route schedules could not be loaded. 'Next stop' and route names may be missing."
+            "Route schedules could not be loaded right now. 'Next stop' and route names may be missing."
         )
 
     # --- Distinguish between an empty database and an outdated data feed ---
     if bus_samples.empty:
         try:
             last_row = query(
-                "SELECT MAX(observed_at) AS last_seen FROM silver.vehicle_observation WHERE is_valid"
+               """
+                SELECT MAX(observed_at) AS last_seen
+                FROM silver.vehicle_observation
+                WHERE is_valid OR validation_error = 'gtfs_trip_id matched 0 trips; expected 1'
+                """
             )
             last_seen = last_row[0]["last_seen"] if last_row else None
         except Exception:
@@ -331,8 +374,7 @@ def render_map():
 
         if last_seen is None:
             st.info(
-                "No bus data has been loaded into the database yet. "
-                "Waiting for the first update..."
+                "No bus data has been loaded into the database yet."
             )
         else:
             last_seen_local = last_seen.astimezone(ESTONIA_TIMEZONE)
@@ -375,6 +417,18 @@ def render_map():
         ):
             color = DELAY_COLORS[delay_category(bus.delay_minutes)]
             delay_at_last_stop = bus.delay_minutes
+        if last_stop_name is None and not stops.empty:
+            nearest_stop = None
+            nearest_dist = float("inf")
+            for stop in stops.itertuples(index=False):
+                dist, _ = distance_and_bearing(
+                    bus.latitude, bus.longitude, stop.latitude, stop.longitude
+                )
+                if dist < nearest_dist:
+                    nearest_dist = dist
+                    nearest_stop = stop.label
+            if nearest_dist <= 150:  # meters
+                last_stop_name = f"{nearest_stop}"
 
         # History slice for this bus's current trip (used to estimate speed & bearing)
         history = bus_samples[
@@ -690,7 +744,7 @@ def render_map():
         # Case-insensitive full-row search filter
         search_query = st.text_input(
             "Search table",
-            placeholder="Search bus, status, stop, delay (separate multiple with commas, e.g. bus 1, bus 11)...",
+            placeholder="Search bus, status, stop (separate multiple with commas, e.g. bus 1, bus 11)...",
             key="bus_table_search",
             label_visibility="collapsed",
         )
@@ -712,7 +766,7 @@ def render_map():
                 ).any(axis=1)
                 bus_table_df = bus_table_df[mask]
 
-        bus_table_df.insert(0, "No.", range(1, len(bus_table_df) + 1))
+        bus_table_df.insert(0, "No", range(1, len(bus_table_df) + 1))
 
         st.dataframe(
             bus_table_df,

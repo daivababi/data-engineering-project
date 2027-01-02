@@ -7,9 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-
 import psycopg2
-
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
@@ -88,6 +86,7 @@ def unprocessed_observations(connection):
 
 
 def service_is_active(cursor, gtfs_trip_id, gtfs_file_version, service_date) -> bool:
+    # GTFS service dates include calendar exceptions, such as Sunday service on holidays.
     cursor.execute(
         """
         SELECT EXISTS (
@@ -120,6 +119,8 @@ def closest_future_stop(cursor, observation):
         _is_valid,
     ) = observation
 
+    # Continue after the last recorded stop and accept a scheduled stop only when
+    # the bus is within the arrival radius; the recorded sequence drives map stop labels.
     cursor.execute(
         """
         WITH last_arrival AS (
@@ -261,6 +262,8 @@ def process_observation(connection, observation) -> str:
                 scheduled_arrival,
                 distance_meters,
             ) = candidate
+            # Persist one confirmed arrival per trip, date, and stop sequence;
+            # repeated vehicle samples at the same stop must not duplicate it.
             cursor.execute(
                 """
                 INSERT INTO silver.observed_stop_arrival (
@@ -274,6 +277,8 @@ def process_observation(connection, observation) -> str:
                     %s - %s,
                     GREATEST(
                         0,
+                        -- Preserve signed exact_delay; clamp displayed delay minutes
+                        -- at zero so early arrivals aren't counted as negative delay.
                         FLOOR(EXTRACT(EPOCH FROM (%s - %s)) / 60)::integer
                     ),
                     %s
@@ -341,12 +346,20 @@ def main() -> None:
         )
         while True:
             try:
+                if connection.closed:
+                    logger.warning("Reconnecting to PostgreSQL...")
+                    connection = postgres_connection()
                 processed_count = run_once(connection)
                 if processed_count:
                     logger.info("Processed %s observations", processed_count)
+            except psycopg2.OperationalError:
+                logger.exception("PostgreSQL connection lost; will reconnect")
+                if not connection.closed:
+                    connection.close()
             except Exception:
                 logger.exception("Could not generate stop-arrival facts")
-                connection.rollback()
+                if not connection.closed:
+                    connection.rollback()
             time.sleep(FACT_GENERATOR_INTERVAL_SECONDS)
     finally:
         connection.close()

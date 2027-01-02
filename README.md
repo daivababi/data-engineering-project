@@ -4,18 +4,19 @@
 
 ```text
 dags/       Airflow GTFS and Gold-mart DAGs
-dbt/        dbt models, snapshots, sources, and tests
-src/        Ridango poller, cleaner, and stop-event generator
-queries/    SQL answering the five business questions
-ddl/        PostgreSQL schema migrations
+dashboard/  Streamlit Live Map, business questions
 data/       Optional MongoDB seed data and raw data for an empty database
+dbt/        dbt models, snapshots, sources, and tests
+ddl/        PostgreSQL schema migrations
+queries/    SQL answering the five business questions
+src/        Ridango poller, cleaner, and stop-event generator
 ```
 
 ## Run instructions
 
 * Requirements: Docker Desktop with Docker Compose
 
-Download the source code from [Release Project-2](https://github.com/daivababi/data-engineering-project/releases/tag/Project-2) and extract the contents. Navigate to the extracted directory in a terminal.
+Download the source code from [Release Project-3](https://github.com/daivababi/data-engineering-project/releases/tag/Project-3) and extract the contents. Navigate to the extracted directory in a terminal.
 
 Copy the example configuration before the first start:
 
@@ -28,6 +29,24 @@ Start and rebuild the stack:
 ```bash
 docker compose up -d --build
 ```
+
+### dbt
+
+Build the dbt models and run their associated tests:
+
+```bash
+docker compose exec dbt dbt build
+```
+
+To run the tests separately without rebuilding the models (when the models exists), use:
+
+```bash
+docker compose exec dbt dbt test
+```
+
+See the [dbt test files](dbt/tests/) for the SQL data tests. A successful run
+reports that the selected models and tests passed.
+
 
 ### MongoDB
 
@@ -83,25 +102,10 @@ All row counts should be greater than zero.
 Also make sure the reporting mart contains data with the following command:
 
 ```sql
-SELECT * FROM gold.stop_arrival_stats LIMIT 20;
+SELECT * FROM gold.stop_arrival_stats 
+ORDER BY date DESC LIMIT 20;
 ```
 
-### dbt
-
-Build the dbt models and run their associated tests:
-
-```bash
-docker compose exec dbt dbt build
-```
-
-To run the tests separately without rebuilding the models (when the models exists), use:
-
-```bash
-docker compose exec dbt dbt test
-```
-
-See the [dbt test files](dbt/tests/) for the SQL data tests. A successful run
-reports that the selected models and tests passed.
 
 ### Streamlit
 
@@ -208,10 +212,14 @@ data. To also remove generated local runtime artifacts, run:
 ```bash
 rm -rf data/gtfs_versions logs dbt/target dbt/logs
 ```
+or 
+```bash
+rm -Recurse -Force -ErrorAction SilentlyContinue data/gtfs_versions, logs, dbt/target, dbt/logs
+```
+
 
 ## Checkpoint 3 evidence
 
 ![Docker v3](docs/screenshots/docker_v3.png)
 ![Schema v3 ](docs/screenshots/gold_schema_v3.png)
 ![Live map 1 v3 ](docs/screenshots/dashboard/Live_Map_1.png)
-![Live map 2 v3 ](docs/screenshots/dashboard/Live_Map_3_satellite_.png)

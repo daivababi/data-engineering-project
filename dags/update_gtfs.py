@@ -37,6 +37,7 @@ def db_connection():
     start_date=datetime(2026, 1, 1),
     schedule="@daily",
     catchup=False,
+    max_active_runs=1,
     is_paused_upon_creation=False,
     tags=["gtfs"],
 )
@@ -292,15 +293,15 @@ def update_gtfs():
             "--select stop_snapshot trip_stop_schedule_snapshot"
         ),
     )
-
     dbt_build = BashOperator(
-        task_id="dbt_build",
-        bash_command=(
-            "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
-            "dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
-            "--threads 1 --select dim_date dim_stop dim_trip"
-        ),
-    )
+       task_id="dbt_build",
+       bash_command=(
+           "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
+           "dbt build --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
+           "--threads 1 --select dim_date dim_stop dim_trip "
+           "--exclude fact_stop_arrival stop_arrival_stats"
+       ),
+   )
 
     @task.branch
     def refresh_current_gtfs_after_bootstrap(version_info):

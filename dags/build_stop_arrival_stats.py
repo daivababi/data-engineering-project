@@ -118,12 +118,14 @@ def build_stop_arrival_stats():
         print(f"Ridango batch validation passed: {summary}")
         return summary
 
+    # Holiday arrivals can introduce a date absent from dim_date; refresh it
+    # before fact_stop_arrival applies its date foreign-key constraint.
     build_stats = BashOperator(
         task_id="build_stats",
         bash_command=(
             "mkdir -p /tmp/dbt_logs /tmp/dbt_target && cd /dbt && "
             "dbt run --log-path /tmp/dbt_logs --target-path /tmp/dbt_target "
-            "--select fact_stop_arrival stop_arrival_stats"
+            "--select dim_date fact_stop_arrival stop_arrival_stats"
         ),
     )
 
